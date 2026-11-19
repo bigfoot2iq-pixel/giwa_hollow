@@ -12,3 +12,4 @@ export * from "./useConfig";
 export * from "./useAdminAuth";
 export * from "./usePolling";
 export * from "./useSwapPool";
+export * from "./useWalletGuard";

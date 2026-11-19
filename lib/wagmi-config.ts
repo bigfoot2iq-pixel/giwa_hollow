@@ -11,9 +11,32 @@ const fallbackRpc =
   process.env.NEXT_PUBLIC_FALLBACK_RPC_URL ||
   'https://giwa-sepolia-testnet.api.pocket.network';
 
+// RainbowKit's public demo ID. It works for local experiments but is shared by
+// every project that copied it, so sessions can be rate-limited or rejected in
+// production. Always set NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID for a real deploy.
+const PUBLIC_DEMO_WALLETCONNECT_PROJECT_ID = '2f05ae7f1116030fde2d36508f472bfb';
+
+const walletConnectProjectId =
+  process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID?.trim() ||
+  PUBLIC_DEMO_WALLETCONNECT_PROJECT_ID;
+
+if (
+  process.env.NODE_ENV === 'production' &&
+  walletConnectProjectId === PUBLIC_DEMO_WALLETCONNECT_PROJECT_ID
+) {
+  console.warn(
+    '[wallet] Using the public WalletConnect demo project ID. Set NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID to your own Reown project ID before shipping.',
+  );
+}
+
 export const wagmiConfig = getDefaultConfig({
-  appName: 'GIWA Raffles',
-  projectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || '2f05ae7f1116030fde2d36508f472bfb',
+  appName: 'ARIWA',
+  appDescription: 'Trade ARIWA on GIWA Sepolia',
+  // No `appUrl`: RainbowKit then uses window.location.origin. The app is served
+  // from more than one domain (custom domain + workers.dev), and a hard-coded
+  // URL that differs from the page's origin fails WalletConnect's domain
+  // verification and shows the wrong site in MetaMask Mobile.
+  projectId: walletConnectProjectId,
   chains: [giwaSepolia],
   transports: {
     [giwaSepolia.id]: fallback([

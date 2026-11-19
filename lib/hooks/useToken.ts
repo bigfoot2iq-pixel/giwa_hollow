@@ -2,7 +2,7 @@
 
 import { useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import { formatEther, parseEther } from "viem";
-import { contracts, AriwaTokenABI } from "@/lib/contracts";
+import { contracts, AriwaTokenABI, giwaSepolia } from "@/lib/contracts";
 import { formatCompactNumber } from "@/lib/utils/format";
 
 /**
@@ -41,7 +41,7 @@ export function useTokenAllowance(
   spender: `0x${string}`,
   { refetchInterval }: LiveReadOptions = {},
 ) {
-  return useReadContract({
+  const query = useReadContract({
     address: contracts.ariwaToken.address,
     abi: AriwaTokenABI,
     functionName: "allowance",
@@ -52,6 +52,15 @@ export function useTokenAllowance(
       refetchOnWindowFocus: refetchInterval !== undefined,
     },
   });
+
+  return {
+    ...query,
+    // The trade page needs to distinguish "still reading" from "the read
+    // failed", otherwise a single RPC error leaves the sell button stuck on
+    // "Checking allowance…" until the user reloads.
+    isError: query.isError,
+    refetch: query.refetch,
+  };
 }
 
 export function useApproveTokens() {
@@ -61,8 +70,14 @@ export function useApproveTokens() {
     hash,
   });
 
-  const approve = async (spender: `0x${string}`, amount: bigint) => {
+  const approve = async (
+    spender: `0x${string}`,
+    amount: bigint,
+    account?: `0x${string}`,
+  ) => {
     writeContract({
+      account,
+      chainId: giwaSepolia.id,
       address: contracts.ariwaToken.address,
       abi: AriwaTokenABI,
       functionName: "approve",

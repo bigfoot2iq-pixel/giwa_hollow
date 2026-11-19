@@ -7,6 +7,7 @@ import {
 } from "wagmi";
 import {
   AriwaSwapPoolABI,
+  giwaSepolia,
   IS_SWAP_POOL_CONFIGURED,
   SWAP_POOL_ADDRESS,
 } from "@/lib/contracts";
@@ -118,12 +119,23 @@ export function usePoolReserves() {
   };
 }
 
+/**
+ * Writes name the account and chain explicitly. Without them, wagmi falls back
+ * to whatever account the connector cached; that stale value is what produces
+ * EIP-1193 4100 after a wallet switch or an expired WalletConnect session.
+ */
 export function useBuyAriwa() {
   const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
 
-  const buy = (ethAmount: bigint, minTokensOut: bigint) => {
+  const buy = (
+    ethAmount: bigint,
+    minTokensOut: bigint,
+    account?: `0x${string}`,
+  ) => {
     writeContract({
+      account,
+      chainId: giwaSepolia.id,
       address: POOL_ADDRESS,
       abi: AriwaSwapPoolABI,
       functionName: "buyTokens",
@@ -139,8 +151,14 @@ export function useSellAriwa() {
   const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({ hash });
 
-  const sell = (tokenAmount: bigint, minEthOut: bigint) => {
+  const sell = (
+    tokenAmount: bigint,
+    minEthOut: bigint,
+    account?: `0x${string}`,
+  ) => {
     writeContract({
+      account,
+      chainId: giwaSepolia.id,
       address: POOL_ADDRESS,
       abi: AriwaSwapPoolABI,
       functionName: "sellTokens",

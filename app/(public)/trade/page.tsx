@@ -39,6 +39,7 @@ import {
   useSwapPoolState,
   useTokenAllowance,
   useTokenBalance,
+  useWalletGuard,
 } from "@/lib/hooks";
 import { ART_TONES, NFT_PIECES } from "@/lib/art";
 import { cn } from "@/lib/utils/cn";
@@ -198,35 +199,6 @@ function amountFontClass(length: number): string {
   return "text-[2rem]";
 }
 
-function isUserRejection(error: Error): boolean {
-  const msg =
-    (error as Error & { shortMessage?: string }).shortMessage ?? error.message ?? "";
-  return /user rejected|user denied|rejected the request/i.test(msg);
-}
-
-function readableError(error: Error): string {
-  const msg =
-    (error as Error & { shortMessage?: string }).shortMessage ?? error.message ?? "";
-  if (/slippage exceeded/i.test(msg)) {
-    return "The pool price moved before the trade landed. Try again.";
-  }
-  if (/pool not seeded/i.test(msg)) {
-    return "The pool has no liquidity yet.";
-  }
-  if (/amount too small/i.test(msg)) {
-    return "That amount is too small to swap.";
-  }
-  if (/insufficient token liquidity/i.test(msg)) {
-    return "The pool is low on ARIWA right now. Try a smaller amount.";
-  }
-  if (/insufficient eth liquidity/i.test(msg)) {
-    return "The pool is low on ETH right now. Try a smaller amount.";
-  }
-  if (/paused/i.test(msg)) return "Trading is paused by the pool owner.";
-  if (/insufficient funds/i.test(msg)) return "Not enough ETH to cover the amount and gas.";
-  return msg || "Something went wrong.";
-}
-
 function ReserveRow({
   label,
   value,
@@ -373,12 +345,21 @@ function TradeDesk() {
       refetchOnWindowFocus: true,
     },
   });
-  const { data: allowance } = useTokenAllowance(
+  const {
+    data: allowance,
+    isLoading: isAllowanceLoading,
+    isError: isAllowanceError,
+    refetch: refetchAllowance,
+  } = useTokenAllowance(
     // Allowance only matters when selling; skip the read in buy mode.
     mode === "sell" ? address : undefined,
     SWAP_POOL_ADDRESS as `0x${string}`,
     { refetchInterval: LIVE_WALLET_REFRESH_MS },
   );
+  const { ensureWalletReady, handleWalletError, isChecking } = useWalletGuard({
+    chainId: giwaSepolia.id,
+    chainName: giwaSepolia.name,
+  });
 
   const {
     buy,
@@ -525,7 +506,11 @@ function TradeDesk() {
     poolEth !== undefined && poolTokens !== undefined && poolEth > 0n && poolTokens > 0n;
   const pausedBlocked = paused === true;
   const allowanceLoading =
-    mode === "sell" && !!address && amountValue !== null && tokenAllowance === undefined;
+    mode === "sell" && !!address && amountValue !== null && isAllowanceLoading;
+  // A failed allowance read used to disable the button forever. Keep the
+  // action enabled so it can retry the read instead of looking stuck.
+  const allowanceError =
+    mode === "sell" && !!address && amountValue !== null && isAllowanceError;
   const needsApproval =
     mode === "sell" &&
     amountValue !== null &&
@@ -535,7 +520,7 @@ function TradeDesk() {
   const isBuying = isBuyPending || isBuyConfirming;
   const isSelling = isSellPending || isSellConfirming;
   const isApproving = isApprovePending || isApproveConfirming;
-  const isProcessing = isBuying || isSelling || isApproving;
+  const isProcessing = isBuying || isSelling || isApproving || isChecking;
 
   const canTrade =
     poolReady &&
@@ -545,7 +530,10 @@ function TradeDesk() {
     quoteOut !== undefined &&
     quoteOut > 0n &&
     !insufficientBalance &&
-    !allowanceLoading;
+    !allowanceLoading &&
+    !allowanceError;
+  const canRetryAllowance = allowanceError && !isProcessing;
+  const tradeActionEnabled = canTrade || canRetryAllowance;
 
   /**
    * A confirmed receipt means the chain has moved. Invalidate the on-chain
@@ -600,21 +588,21 @@ function TradeDesk() {
 
   useEffect(() => {
     if (!buyError) return;
-    if (!isUserRejection(buyError)) toast.error(readableError(buyError));
+    handleWalletError(buyError);
     resetBuy();
-  }, [buyError, resetBuy]);
+  }, [buyError, handleWalletError, resetBuy]);
 
   useEffect(() => {
     if (!sellError) return;
-    if (!isUserRejection(sellError)) toast.error(readableError(sellError));
+    handleWalletError(sellError);
     resetSell();
-  }, [sellError, resetSell]);
+  }, [sellError, handleWalletError, resetSell]);
 
   useEffect(() => {
     if (!approveError) return;
-    if (!isUserRejection(approveError)) toast.error(readableError(approveError));
+    handleWalletError(approveError);
     resetApprove();
-  }, [approveError, resetApprove]);
+  }, [approveError, handleWalletError, resetApprove]);
 
   const switchMode = (next: Mode) => {
     if (isProcessing || next === mode) return;
@@ -638,20 +626,39 @@ function TradeDesk() {
     setAmount((current) => tidyAmountInput(current));
   };
 
-  const handleTrade = () => {
-    if (!canTrade || amountValue === null || minOut === undefined) return;
-
-    if (mode === "buy") {
-      buy(amountValue, minOut);
+  const handleTrade = async () => {
+    // A failed allowance read should be retryable from the main action button.
+    if (allowanceError) {
+      void refetchAllowance();
       return;
     }
 
-    if (needsApproval) {
-      approve(SWAP_POOL_ADDRESS as `0x${string}`, amountValue);
+    if (!canTrade || amountValue === null || minOut === undefined || !address) {
       return;
     }
 
-    sell(amountValue, minOut);
+    // Snapshot the order, then confirm the wallet still exposes this account
+    // on GIWA Sepolia before the wallet prompt opens.
+    const tradeMode = mode;
+    const tradeAmount = amountValue;
+    const tradeMinOut = minOut;
+    const account = address;
+    const mustApprove = needsApproval;
+
+    const ready = await ensureWalletReady();
+    if (!ready) return;
+
+    if (tradeMode === "buy") {
+      buy(tradeAmount, tradeMinOut, account);
+      return;
+    }
+
+    if (mustApprove) {
+      approve(SWAP_POOL_ADDRESS as `0x${string}`, tradeAmount, account);
+      return;
+    }
+
+    sell(tradeAmount, tradeMinOut, account);
   };
 
   const art = NFT_PIECES.find((piece) => piece.id === 777) ?? NFT_PIECES[0];
@@ -752,7 +759,7 @@ function TradeDesk() {
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && canTrade) {
                       event.preventDefault();
-                      handleTrade();
+                      void handleTrade();
                     }
                   }}
                   disabled={isProcessing}
@@ -1019,6 +1026,7 @@ function TradeDesk() {
                   else if (isBuyConfirming) label = "Buying ARIWA…";
                   else if (isSellPending) label = "Confirm sale in wallet…";
                   else if (isSellConfirming) label = "Selling ARIWA…";
+                  else if (isChecking) label = "Checking wallet…";
                   else if (isPoolError) label = "Pool unavailable";
                   else if (!poolReady)
                     label = isPoolLoading ? "Loading pool…" : "Pool has no liquidity";
@@ -1026,6 +1034,7 @@ function TradeDesk() {
                   else if (amountValue === null) label = "Enter an amount";
                   else if (quoteOut === 0n) label = "Amount too small";
                   else if (allowanceLoading) label = "Checking allowance…";
+                  else if (allowanceError) label = "Allowance unavailable — retry";
                   else if (insufficientBalance)
                     label = `Insufficient ${balanceSymbol} balance`;
                   else if (mode === "sell" && needsApproval) label = "Approve ARIWA";
@@ -1033,8 +1042,8 @@ function TradeDesk() {
                   return (
                     <button
                       type="button"
-                      onClick={handleTrade}
-                      disabled={!canTrade}
+                      onClick={() => void handleTrade()}
+                      disabled={!tradeActionEnabled}
                       className="btn-iris h-14 w-full text-sm"
                     >
                       {isProcessing ? (

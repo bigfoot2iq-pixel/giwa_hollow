@@ -197,6 +197,29 @@ describe("AriwaSwapPool", () => {
     expect(history[2].timestamp).to.be.greaterThanOrEqual(history[1].timestamp);
   });
 
+  it("keeps the chart ring buffer ordered after HISTORY_LIMIT moves", async () => {
+    const { trader, pool } = await deployFixture();
+    const step = ethers.parseEther("0.000001");
+
+    for (let i = 0; i < 260; i += 1) {
+      await pool.connect(trader).buyTokens(0n, { value: step });
+    }
+
+    expect(await pool.pricePointCount()).to.be.greaterThan(256n);
+
+    const history = await pool.getPriceHistory();
+    expect(history.length).to.equal(256);
+    // Oldest first, with the newest sample matching the live reserves.
+    expect(history[history.length - 1].tokensPerEth).to.equal(
+      await pool.tokensPerEth(),
+    );
+    for (let i = 1; i < history.length; i += 1) {
+      expect(history[i].timestamp).to.be.greaterThanOrEqual(
+        history[i - 1].timestamp,
+      );
+    }
+  });
+
   it("caps the fee and keeps fee changes owner-only", async () => {
     const { owner, other, pool } = await deployFixture();
 
