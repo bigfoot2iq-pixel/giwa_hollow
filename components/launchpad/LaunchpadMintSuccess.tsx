@@ -169,6 +169,9 @@ The beginning of something special. `;
                 src={imageSrc}
                 alt={localPiece ? localPiece.alt : `${pieceLabel} artwork`}
                 fill
+                // /api/launchpad/image is a Worker route; OpenNext's optimizer
+                // can only fetch static assets and 404s on it.
+                unoptimized={imageSrc.startsWith("/api/")}
                 sizes="(max-width: 640px) 90vw, 390px"
                 className="object-cover"
               />

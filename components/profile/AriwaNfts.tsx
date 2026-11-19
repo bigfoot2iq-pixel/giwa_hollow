@@ -45,6 +45,11 @@ function NftCard({ nft, contract }: { nft: AriwaNft; contract: string | null }) 
           src={image}
           alt={nft.name}
           fill
+          // Artwork served by /api/launchpad/image is a Worker route, not a
+          // static asset. OpenNext's image optimizer only fetches static
+          // assets, so optimizing it returns 404 ("upstream response is
+          // invalid"). Serve it directly.
+          unoptimized={image.startsWith("/api/")}
           sizes="(max-width: 640px) 46vw, (max-width: 1024px) 30vw, (max-width: 1280px) 23vw, 230px"
           className="object-cover transition duration-700 ease-out group-hover:scale-[1.045]"
         />
