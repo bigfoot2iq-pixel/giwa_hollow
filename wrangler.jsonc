@@ -23,6 +23,14 @@
   ],
   "r2_buckets": [
     {
+      // OpenNext incremental cache (see open-next.config.ts). Holds the
+      // prerendered pages so the Worker serves them from cache instead of
+      // re-rendering them on every request. Without it every page reports
+      // `x-nextjs-cache: MISS` and blows the free-plan CPU limit.
+      "binding": "NEXT_INC_CACHE_R2_BUCKET",
+      "bucket_name": "ariwa-opennext-cache"
+    },
+    {
       // Private launchpad artwork/metadata storage. Never expose this bucket
       // through a public R2 domain: the app's /api/launchpad routes are the
       // only public surface.
