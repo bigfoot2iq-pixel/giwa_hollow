@@ -7,7 +7,9 @@ import { wagmiConfig } from "@/lib/wagmi-config";
 import { IS_MARKETPLACE_CONFIGURED } from "./config";
 import { marketCollectionsQueryOptions } from "./hooks/collections";
 import { marketSalesQueryOptions } from "./hooks/activity";
+import { collectionListingsQuery, collectionOffersQuery } from "./hooks/orders";
 import { salesLookback } from "./rankings";
+import type { MarketCollection } from "./types";
 
 /** Two hovers in a row (mouse + focus) should not fire two scans. */
 let lastPrefetchAt = 0;
@@ -30,6 +32,16 @@ export function prefetchMarketplace(queryClient: QueryClient): void {
 
   const client = getPublicClient(wagmiConfig, { chainId: giwaSepolia.id });
   if (!client) return;
-  void queryClient.prefetchQuery(marketCollectionsQueryOptions(client));
   void queryClient.prefetchQuery(marketSalesQueryOptions(client, salesLookback("24h")));
+  // The floor / top offer / listed columns need every open order of every
+  // collection. Start them as soon as the registry answers, so the table is
+  // already warm by the time the click lands.
+  void queryClient.prefetchQuery(marketCollectionsQueryOptions(client)).then(() => {
+    const collections = queryClient.getQueryData<MarketCollection[]>(["market", "collections"]) ?? [];
+    for (const collection of collections) {
+      if (!collection.enabled) continue;
+      void queryClient.prefetchQuery(collectionListingsQuery(client, collection.address));
+      void queryClient.prefetchQuery(collectionOffersQuery(client, collection.address));
+    }
+  });
 }

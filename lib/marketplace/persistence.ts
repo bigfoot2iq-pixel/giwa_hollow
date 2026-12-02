@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { JSON_CODEC, type CacheCodec } from "./cache-codec";
 
 /**
  * Tiny localStorage cache so a repeat visit can paint the marketplace table
@@ -24,7 +25,7 @@ export const MAX_PLACEHOLDER_AGE_MS = 60 * 60_000;
 /** In-memory fallback for browsers where localStorage throws. */
 const memory = new Map<string, string>();
 
-/** Parsed snapshots, keyed by storage key, so getSnapshot returns one reference. */
+/** Parsed snapshots, keyed by codec + storage key, so getSnapshot returns one reference. */
 const snapshots = new Map<string, { raw: string | null; entry: CachedEntry<unknown> | null }>();
 
 const listeners = new Set<() => void>();
@@ -47,10 +48,10 @@ function rawValue(key: string): string | null {
   }
 }
 
-function parse(raw: string | null): CachedEntry<unknown> | null {
+function parse(raw: string | null, codec: CacheCodec): CachedEntry<unknown> | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as CachedEntry<unknown>;
+    const parsed = codec.parse(raw) as CachedEntry<unknown>;
     if (typeof parsed?.savedAt !== "number" || parsed.data === undefined) return null;
     return parsed;
   } catch {
@@ -58,9 +59,20 @@ function parse(raw: string | null): CachedEntry<unknown> | null {
   }
 }
 
-export function writeCache<T>(key: string, data: T): void {
+/** The stored entry, or null when missing, unreadable, or older than `maxAgeMs`. */
+export function readCache<T>(
+  key: string,
+  maxAgeMs = Number.POSITIVE_INFINITY,
+  codec: CacheCodec = JSON_CODEC,
+): CachedEntry<T> | null {
+  const entry = parse(rawValue(key), codec) as CachedEntry<T> | null;
+  if (!entry) return null;
+  return Date.now() - entry.savedAt <= maxAgeMs ? entry : null;
+}
+
+export function writeCache<T>(key: string, data: T, codec: CacheCodec = JSON_CODEC): void {
   if (typeof window === "undefined") return;
-  const raw = JSON.stringify({ data, savedAt: Date.now() } satisfies CachedEntry<T>);
+  const raw = codec.stringify({ data, savedAt: Date.now() } satisfies CachedEntry<T>);
   const store = storage();
   let saved = false;
   if (store) {
@@ -72,7 +84,7 @@ export function writeCache<T>(key: string, data: T): void {
     }
   }
   if (!saved) memory.set(key, raw);
-  snapshots.delete(key);
+  snapshots.delete(`${codec.id}:${key}`);
   for (const listener of listeners) listener();
 }
 
@@ -83,12 +95,13 @@ function subscribe(listener: () => void) {
   };
 }
 
-function snapshot<T>(key: string, maxAgeMs: number): CachedEntry<T> | null {
+function snapshot<T>(key: string, maxAgeMs: number, codec: CacheCodec): CachedEntry<T> | null {
+  const snapshotKey = `${codec.id}:${key}`;
   const raw = rawValue(key);
-  let hit = snapshots.get(key);
+  let hit = snapshots.get(snapshotKey);
   if (!hit || hit.raw !== raw) {
-    hit = { raw, entry: parse(raw) };
-    snapshots.set(key, hit);
+    hit = { raw, entry: parse(raw, codec) };
+    snapshots.set(snapshotKey, hit);
   }
   const entry = hit.entry as CachedEntry<T> | null;
   if (!entry) return null;
@@ -100,10 +113,14 @@ function snapshot<T>(key: string, maxAgeMs: number): CachedEntry<T> | null {
  * client render see null (matching the prerendered HTML), then the store
  * publishes the value as soon as React subscribes.
  */
-export function useCachedValue<T>(key: string, maxAgeMs = MAX_PLACEHOLDER_AGE_MS): CachedEntry<T> | null {
+export function useCachedValue<T>(
+  key: string,
+  maxAgeMs = MAX_PLACEHOLDER_AGE_MS,
+  codec: CacheCodec = JSON_CODEC,
+): CachedEntry<T> | null {
   return useSyncExternalStore(
     subscribe,
-    () => snapshot<T>(key, maxAgeMs),
+    () => snapshot<T>(key, maxAgeMs, codec),
     () => null,
   );
 }

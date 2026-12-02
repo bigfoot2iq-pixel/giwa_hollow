@@ -6,12 +6,30 @@ import { usePublicClient } from "wagmi";
 import type { Address, PublicClient } from "viem";
 import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
 import { IS_MARKETPLACE_CONFIGURED, MARKETPLACE_ADDRESS } from "../config";
+import { BIGINT_CODEC } from "../cache-codec";
 import { sameAddress } from "../format";
+import {
+  LISTINGS_CACHE,
+  OFFERS_CACHE,
+  cachedListings,
+  cachedOffers,
+  storeListings,
+  storeOffers,
+  type ListingsCache,
+  type OffersCache,
+} from "../orders-cache";
+import { useCachedValue } from "../persistence";
 import type { MarketCollection, MarketListing, MarketOffer } from "../types";
 import { toEthValue, useAriwaEthRate } from "./collections";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
-const PAGE = 200n;
+/**
+ * Listings/offers are read a page at a time. A page of 2,000 collapses the
+ * whole open book of a normal collection into one RPC call (the busiest one
+ * here has ~1,000 listings), instead of six sequential 200-row calls that made
+ * the floor column take seconds.
+ */
+const PAGE = 2_000n;
 const MAX_ITEMS = 5_000n;
 export const ORDER_REFRESH_MS = 20_000;
 
@@ -112,14 +130,27 @@ export function summarizeListings(listings: MarketListing[], ethPerAriwa: bigint
   return { floorByCurrency, floor };
 }
 
-function collectionListingsQuery(client: PublicClient | undefined, collection: Address | undefined) {
+export function collectionListingsQuery(
+  client: PublicClient | undefined,
+  collection: Address | undefined,
+  placeholder?: MarketListing[],
+) {
   return queryOptions({
     queryKey: ["market", "listings", "collection", collection?.toLowerCase()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
     refetchInterval: ORDER_REFRESH_MS,
     staleTime: 10_000,
-    queryFn: () =>
-      readAllPages(client!, "getCollectionListings", collection!, toListing as never) as Promise<MarketListing[]>,
+    placeholderData: placeholder,
+    queryFn: async () => {
+      const all = (await readAllPages(
+        client!,
+        "getCollectionListings",
+        collection!,
+        toListing as never,
+      )) as MarketListing[];
+      storeListings(collection!, all);
+      return all;
+    },
   });
 }
 
@@ -127,7 +158,10 @@ function collectionListingsQuery(client: PublicClient | undefined, collection: A
 export function useCollectionListings(collection: Address | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const query = useQuery(collectionListingsQuery(client, collection));
+  const cached = useCachedValue<ListingsCache>(LISTINGS_CACHE, undefined, BIGINT_CODEC);
+  const query = useQuery(
+    collectionListingsQuery(client, collection, cachedListings(cached?.data, collection)),
+  );
 
   return useMemo(() => {
     const all = (query.data ?? []) as MarketListing[];
@@ -182,12 +216,26 @@ export function useTokenListing(collection: Address | undefined, tokenId: bigint
   });
 }
 
-function collectionOffersQuery(client: PublicClient | undefined, collection: Address | undefined) {
+export function collectionOffersQuery(
+  client: PublicClient | undefined,
+  collection: Address | undefined,
+  placeholder?: MarketOffer[],
+) {
   return queryOptions({
     queryKey: ["market", "offers", "collection", collection?.toLowerCase()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
     refetchInterval: ORDER_REFRESH_MS,
-    queryFn: () => readAllPages(client!, "getCollectionOffers", collection!, toOffer as never) as Promise<MarketOffer[]>,
+    placeholderData: placeholder,
+    queryFn: async () => {
+      const all = (await readAllPages(
+        client!,
+        "getCollectionOffers",
+        collection!,
+        toOffer as never,
+      )) as MarketOffer[];
+      storeOffers(collection!, all);
+      return all;
+    },
   });
 }
 
@@ -195,7 +243,10 @@ function collectionOffersQuery(client: PublicClient | undefined, collection: Add
 export function useCollectionOffers(collection: Address | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const query = useQuery(collectionOffersQuery(client, collection));
+  const cached = useCachedValue<OffersCache>(OFFERS_CACHE, undefined, BIGINT_CODEC);
+  const query = useQuery(
+    collectionOffersQuery(client, collection, cachedOffers(cached?.data, collection)),
+  );
   return useMemo(() => {
     const offers = sortOffers((query.data ?? []).filter((offer) => offer.valid), ethPerAriwa);
     return { ...query, offers, best: offers[0] };
@@ -223,8 +274,16 @@ export interface CollectionOrderSummary {
 export function useCollectionsOrderSummaries(collections: Address[]): CollectionOrderSummary[] {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const listings = useQueries({ queries: collections.map((c) => collectionListingsQuery(client, c)) });
-  const offers = useQueries({ queries: collections.map((c) => collectionOffersQuery(client, c)) });
+  const cachedListingsMap = useCachedValue<ListingsCache>(LISTINGS_CACHE, undefined, BIGINT_CODEC);
+  const cachedOffersMap = useCachedValue<OffersCache>(OFFERS_CACHE, undefined, BIGINT_CODEC);
+  const listings = useQueries({
+    queries: collections.map((c) =>
+      collectionListingsQuery(client, c, cachedListings(cachedListingsMap?.data, c)),
+    ),
+  });
+  const offers = useQueries({
+    queries: collections.map((c) => collectionOffersQuery(client, c, cachedOffers(cachedOffersMap?.data, c))),
+  });
   return collections.map((_, i) => {
     const valid = (listings[i]?.data ?? []).filter((listing) => listing.valid);
     const best = sortOffers((offers[i]?.data ?? []).filter((offer) => offer.valid), ethPerAriwa)[0];
