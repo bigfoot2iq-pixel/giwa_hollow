@@ -64,6 +64,8 @@ export async function fetchMarketCollections(client: PublicClient): Promise<Mark
 }
 
 const COLLECTIONS_CACHE = "ariwa.market.collections.v1";
+/** Keep the registry usable for a day so return visits never start from a skeleton. */
+const COLLECTIONS_CACHE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /**
  * The collection list, shared by the page, the hover prefetch and the
@@ -86,7 +88,7 @@ export function marketCollectionsQueryOptions(client: PublicClient | undefined) 
 
 export function useMarketCollections() {
   const client = usePublicClient();
-  const cached = useCachedValue<MarketCollection[]>(COLLECTIONS_CACHE);
+  const cached = useCachedValue<MarketCollection[]>(COLLECTIONS_CACHE, COLLECTIONS_CACHE_MAX_AGE_MS);
   return useQuery({
     ...marketCollectionsQueryOptions(client),
     placeholderData: cached?.data,

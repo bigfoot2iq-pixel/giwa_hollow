@@ -11,6 +11,7 @@ import { sameAddress } from "../format";
 import {
   LISTINGS_CACHE,
   OFFERS_CACHE,
+  ORDER_CACHE_MAX_AGE_MS,
   cachedListings,
   cachedOffers,
   storeListings,
@@ -158,7 +159,7 @@ export function collectionListingsQuery(
 export function useCollectionListings(collection: Address | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const cached = useCachedValue<ListingsCache>(LISTINGS_CACHE, undefined, BIGINT_CODEC);
+  const cached = useCachedValue<ListingsCache>(LISTINGS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
   const query = useQuery(
     collectionListingsQuery(client, collection, cachedListings(cached?.data, collection)),
   );
@@ -243,7 +244,7 @@ export function collectionOffersQuery(
 export function useCollectionOffers(collection: Address | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const cached = useCachedValue<OffersCache>(OFFERS_CACHE, undefined, BIGINT_CODEC);
+  const cached = useCachedValue<OffersCache>(OFFERS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
   const query = useQuery(
     collectionOffersQuery(client, collection, cachedOffers(cached?.data, collection)),
   );
@@ -274,8 +275,8 @@ export interface CollectionOrderSummary {
 export function useCollectionsOrderSummaries(collections: Address[]): CollectionOrderSummary[] {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const cachedListingsMap = useCachedValue<ListingsCache>(LISTINGS_CACHE, undefined, BIGINT_CODEC);
-  const cachedOffersMap = useCachedValue<OffersCache>(OFFERS_CACHE, undefined, BIGINT_CODEC);
+  const cachedListingsMap = useCachedValue<ListingsCache>(LISTINGS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
+  const cachedOffersMap = useCachedValue<OffersCache>(OFFERS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
   const listings = useQueries({
     queries: collections.map((c) =>
       collectionListingsQuery(client, c, cachedListings(cachedListingsMap?.data, c)),

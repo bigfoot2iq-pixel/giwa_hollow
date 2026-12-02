@@ -16,6 +16,14 @@ import type { MarketListing, MarketOffer } from "./types";
 export const LISTINGS_CACHE = "ariwa.market.listings.v1";
 export const OFFERS_CACHE = "ariwa.market.offers.v1";
 
+/**
+ * How long a cached order book may be painted before the live read replaces
+ * it. The read starts immediately; this only decides whether a returning
+ * visitor sees the previous floor or a skeleton while it runs. A day keeps the
+ * column instant for normal return visits without hiding a change for long.
+ */
+export const ORDER_CACHE_MAX_AGE_MS = 24 * 60 * 60_000;
+
 /** Lower-case collection address -> its open listings. */
 export type ListingsCache = Record<string, MarketListing[]>;
 /** Lower-case collection address -> its open offers. */
