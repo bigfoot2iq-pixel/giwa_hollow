@@ -26,6 +26,16 @@ import {
 } from "../manifest";
 import { decodeDataJson, fillTemplate, parseTokenJson, resolveMediaUrl } from "../metadata";
 import { fetchMintedTokenIds, fetchMintedTokenIdsPage, type MintedTokenIdsPage } from "../activity";
+import { useCachedValue } from "../persistence";
+import {
+  STATS_CACHE,
+  STATS_CACHE_MAX_AGE_MS,
+  cachedStats,
+  hydrateStats,
+  storeStats,
+  type CachedStats,
+  type StatsCache,
+} from "../stats-cache";
 import type { MarketCollection, TokenMeta } from "../types";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
@@ -610,11 +620,13 @@ function collectionStatsQuery(
   client: PublicClient | undefined,
   collection: MarketCollection | null | undefined,
   currencies: Address[],
+  placeholder?: CachedStats,
 ) {
   return queryOptions({
     queryKey: ["market", "stats", collection?.address.toLowerCase(), currencies.join(",")],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && currencies.length > 0,
     refetchInterval: 30_000,
+    placeholderData: placeholder ? hydrateStats(placeholder) : undefined,
     queryFn: async (): Promise<CollectionStats> => {
       const c = collection!;
       const results = await client!.multicall({
@@ -654,7 +666,7 @@ function collectionStatsQuery(
         }
       }
 
-      return {
+      const stats: CollectionStats = {
         sales: results[0].status === "success" ? Number(results[0].result as bigint) : 0,
         volumeByCurrency,
         supply:
@@ -663,6 +675,8 @@ function collectionStatsQuery(
             : explorerSupply ?? c.meta.supply,
         owners,
       };
+      storeStats(c.address, stats);
+      return stats;
     },
   });
 }
@@ -670,11 +684,19 @@ function collectionStatsQuery(
 /** On-chain volume/sales plus supply and owner counts. */
 export function useCollectionStats(collection: MarketCollection | null | undefined, currencies: Address[]) {
   const client = usePublicClient();
-  return useQuery(collectionStatsQuery(client, collection, currencies));
+  const cached = useCachedValue<StatsCache>(STATS_CACHE, STATS_CACHE_MAX_AGE_MS);
+  return useQuery(
+    collectionStatsQuery(client, collection, currencies, cachedStats(cached?.data, collection?.address)),
+  );
 }
 
 /** Stats for several collections at once; shares the cache with useCollectionStats. */
 export function useCollectionsStats(collections: MarketCollection[], currencies: Address[]) {
   const client = usePublicClient();
-  return useQueries({ queries: collections.map((c) => collectionStatsQuery(client, c, currencies)) });
+  const cached = useCachedValue<StatsCache>(STATS_CACHE, STATS_CACHE_MAX_AGE_MS);
+  return useQueries({
+    queries: collections.map((c) =>
+      collectionStatsQuery(client, c, currencies, cachedStats(cached?.data, c.address)),
+    ),
+  });
 }
