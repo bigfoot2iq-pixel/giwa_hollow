@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { LaunchpadRequestForm } from "./LaunchpadRequestForm";
 import { LaunchpadRequestStatus } from "./LaunchpadRequestStatus";
@@ -36,4 +37,16 @@ export function LaunchpadRequestSection({
       <LaunchpadRequestForm onSubmitted={handleSubmitted} />
     </div>
   );
+}
+
+/**
+ * Reads the optional `?id=` reference (from a shared status link) in the
+ * browser so /create can stay a static page. Render it inside a `<Suspense>`
+ * boundary: during prerendering the fallback is used instead.
+ */
+export function LaunchpadRequestSectionFromUrl() {
+  const searchParams = useSearchParams();
+  const initialId = searchParams.get("id")?.trim() ?? "";
+
+  return <LaunchpadRequestSection key={initialId} initialId={initialId} />;
 }

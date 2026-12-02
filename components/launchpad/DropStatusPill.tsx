@@ -4,7 +4,7 @@ import type { DropStatus, DropTone } from "./launchpad-format";
 const TONE_STYLES: Record<DropTone, string> = {
   live: "border-success/25 bg-success/[0.09] text-success-ink",
   closed: "border-warning/30 bg-warning/[0.09] text-warning-ink",
-  soldout: "border-ink/[0.12] bg-ink/[0.04] text-ink-mute",
+  soldout: "border-success/25 bg-success/[0.09] text-success-ink",
   setup: "border-ink/[0.12] bg-ink/[0.04] text-ink-mute",
   loading: "border-ink/[0.1] bg-ink/[0.03] text-ink-mute",
   error: "border-danger/25 bg-danger/[0.07] text-danger",

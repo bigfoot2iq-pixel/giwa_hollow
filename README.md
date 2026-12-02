@@ -52,6 +52,9 @@ Copy `.env.example` → `.env.local` and fill in:
 | `NEXT_PUBLIC_GAME_CONTRACT_ADDRESS` | Game contract (set after deploy) |
 | `NEXT_PUBLIC_LAUNCHPAD_NFT_ADDRESS` | Launchpad AriwaNFT (ERC721A, set after deploy) |
 | `NEXT_PUBLIC_SWAP_POOL_ADDRESS` | Constant-product ARIWA/ETH AMM pool (set after deploy) |
+| `NEXT_PUBLIC_MARKETPLACE_ADDRESS` / `NEXT_PUBLIC_MARKETPLACE_DEPLOY_BLOCK` | AriwaMarketplace and its deploy block (set after deploy) |
+| `MARKETPLACE_FEE_BPS` / `MARKETPLACE_FEE_RECIPIENT` / `MARKETPLACE_OWNER` / `MARKETPLACE_ARIWA_ROYALTY_*` | Marketplace deploy inputs (fee 2.5% by default) |
+| `NEXT_PUBLIC_IPFS_GATEWAY` | Optional public IPFS gateway for NFT art/metadata |
 | `SWAP_POOL_TOKENS_PER_ETH` / `SWAP_POOL_ETH_FUNDING` / `SWAP_POOL_TOKEN_FUNDING` / `SWAP_POOL_FEE_BPS` | Swap pool deploy inputs: opening price, seed liquidity, swap fee |
 | `ETHEREUM_RPC_URL` / `BNB_RPC_URL` / `BASE_RPC_URL` / `INK_RPC_URL` | Optional RPC overrides for the launchpad holder check |
 | `NEXT_PUBLIC_FALLBACK_RPC_URL` / `GIWA_FALLBACK_RPC_URL` | Optional browser/server fallback RPCs; both default to Pocket Network's public GIWA Sepolia endpoint |
@@ -77,15 +80,69 @@ in the repo for a future deliberate re-enable. See
 |---|---|
 | `/faucet` | Links to GIWA + Nodit faucets, add-network button, chain params |
 | `/trade` | Buy/sell ARIWA against the live AMM pool |
+| `/marketplace` | NFT marketplace: explore collections, recent activity |
+| `/marketplace/[slug]` | Collection: items (traits, price, currency filters, sweep), offers, activity |
+| `/marketplace/[slug]/[tokenId]` | Item: buy, cart, offers, list/edit/cancel, transfer, history |
+| `/profile` | Balances plus marketplace: collected (bulk list), listings, offers made/received, activity, proceeds. `?address=` opens another collector |
+| `/marketplace/request` | Creators request a listing for an existing ERC-721 (admin approves) |
 | `/launchpad` | Mint the launchpad NFT collection (holder-gated, one NFT per user) |
 | `/create` | Community form to request a collection launch |
 | `/raffles` | Platform raffles created by the admin (maintenance until toggled) |
 | `/leaderboard` | Community and token-holder rankings |
 | `/admin` | Admin-only: launchpad (default tab), raffles, NFT collection controls, launch requests |
 
+## NFT marketplace
+
+`AriwaMarketplace.sol` (GIWA Sepolia `0x8874c7aAb39f4c06C9B5C6489341B52BBF988058`, verified):
+
+- **Curated collections** — only collections the owner launches can trade. Creators
+  submit `/marketplace/request`; the request lands in Supabase and the admin reviews it
+  in **Admin → Marketplace**, then **Approve & launch** calls `addCollection` with the
+  creator earnings and the page metadata (name, slug, images, links), stored on-chain.
+  Collections can be edited or paused from the same tab.
+- **Listings** are non-custodial (the NFT stays in the seller's wallet; the seller approves
+  the marketplace once per collection). Sellers choose **ETH or ARIWA** per listing.
+  Bulk listing (`createListings`), cancel, re-list to edit.
+- **Buying**: single `buy`, or the cart (`buyBatch`) which mixes ETH and ARIWA listings
+  and skips anything sold in the meantime, refunding unspent ETH. "Sweep floor" fills the
+  cart with the cheapest listings.
+- **Offers** are escrowed in ETH or ARIWA: item offers and collection offers (quantity
+  1–100). Owners accept from the item page or their account; bidders cancel to refund,
+  and anyone can refund an expired offer.
+- **Payouts**: platform fee (default 2.5%, max 10%) → fee recipient, creator earnings
+  (max 10%) → royalty receiver, rest → seller. Refused ETH payouts are credited and
+  withdrawn from the profile page.
+- Owner controls: fee, accepted currencies, pause. The owner can never move escrow.
+
+Data is read in the browser straight from GIWA (contract views + Blockscout's indexed
+log API for activity), so the marketplace adds no Worker API traffic except the request
+form. Run `supabase/migrations/20261120_marketplace_requests.sql` once for the request
+inbox; until then the form and admin inbox show a "not set up" state.
+
+**Static collection assets** (trait filters, rarity, instant thumbnails):
+
+```bash
+node scripts/build-marketplace-assets.mjs --slug ariwa   --metadata https://gateway.pinata.cloud/ipfs/<metadataCid>/ --start 1 --count 2222
+```
+
+writes `public/marketplace/<slug>/manifest.json` and `thumbs/<id>.webp` (resumable;
+public IPFS gateways rate-limit, so it may need several runs). Collections without a
+manifest still work: metadata comes from `tokenURI` and token ids from mint logs.
+
+**Local end-to-end rig** (mock wallet, no extension popups):
+
+```bash
+E2E_PRIVATE_KEYS=<k1,k2,k3,k4> npx hardhat node                     # terminal 1
+E2E_PRIVATE_KEYS=<same> npx hardhat run scripts/e2e/setup-local.ts --network localhost
+set -a; . scripts/e2e/.env.e2e; set +a; npx next dev -p 3100       # terminal 2
+```
+
+A switcher (admin / seller / buyer / bidder) appears bottom-left. `NEXT_PUBLIC_E2E_WALLET`
+must never be set for a deploy.
+
 ## Contracts
 
-`contracts/` - `AriwaToken.sol` (claim ERC-20, 12h cooldown), `AriwaSwapPool.sol` (constant-product ARIWA/ETH AMM), `AriwaRaffles.sol`, `AriwaNFT.sol` (ERC721A launchpad collection), `TheAriwaGame.sol`, `StakingRewards.sol`.
+`contracts/` - `AriwaMarketplace.sol` (NFT marketplace), `AriwaToken.sol` (claim ERC-20, 12h cooldown), `AriwaSwapPool.sol` (constant-product ARIWA/ETH AMM), `AriwaRaffles.sol`, `AriwaNFT.sol` (ERC721A launchpad collection), `TheAriwaGame.sol`, `StakingRewards.sol`.
 
 ```bash
 npx hardhat compile
@@ -95,6 +152,7 @@ npx hardhat run scripts/deploy-swap-pool.ts     --network giwaSepolia
 npx hardhat run scripts/deploy-raffles.ts       --network giwaSepolia
 npx hardhat run scripts/deploy-game.ts          --network giwaSepolia
 npx hardhat run scripts/deploy-launchpad-nft.ts --network giwaSepolia
+npx hardhat run scripts/deploy-marketplace.ts   --network giwaSepolia
 ```
 
 ## Scripts

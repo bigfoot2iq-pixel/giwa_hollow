@@ -5,7 +5,8 @@ import "@rainbow-me/rainbowkit/styles.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
 import { RainbowKitProvider, darkTheme, lightTheme } from "@rainbow-me/rainbowkit";
-import { wagmiConfig } from "@/lib/wagmi-config";
+import { E2E_WALLET, wagmiConfig } from "@/lib/wagmi-config";
+import { E2EWallet } from "./E2EWallet";
 import { giwaSepolia } from "@/lib/contracts/config";
 import { ReactNode, useState } from "react";
 import { useTheme } from "@/components/providers/ThemeProvider";
@@ -44,6 +45,7 @@ export default function Web3ProviderInner({ children }: { children: ReactNode })
       <QueryClientProvider client={queryClient}>
         <RainbowKitProvider initialChain={giwaSepolia} theme={rainbowTheme}>
           {children}
+          {E2E_WALLET && <E2EWallet />}
         </RainbowKitProvider>
       </QueryClientProvider>
     </WagmiProvider>

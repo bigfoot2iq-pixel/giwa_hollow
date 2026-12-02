@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { useAccount, useBalance } from "wagmi";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { formatEther, parseEther } from "viem";
@@ -33,6 +33,7 @@ import {
   LIVE_WALLET_REFRESH_MS,
   useApproveTokens,
   useBuyAriwa,
+  usePoolActivity,
   usePriceHistory,
   useSellAriwa,
   useSwapPoolPaused,
@@ -332,6 +333,7 @@ function TradeDesk() {
   const { data: paused } = useSwapPoolPaused();
   const { data: priceHistory, isLoading: isPriceHistoryLoading } =
     usePriceHistory();
+  const poolActivity = usePoolActivity();
   // Wallet reads follow the chain while the desk is open, so both the pay and
   // receive balances stay current even when a trade settles in another tab.
   const { data: walletTokens } = useTokenBalance(address, {
@@ -1072,6 +1074,7 @@ function TradeDesk() {
           points={priceHistory}
           liveTokensPerEth={tokensPerEth}
           feeBps={feeBps}
+          activity={poolActivity}
           isLoading={isPriceHistoryLoading}
         />
       </div>

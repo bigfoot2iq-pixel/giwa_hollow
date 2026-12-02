@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import Image from "next/image";
 import { format } from "date-fns";
 import { RaffleEntryForm } from "@/components/raffle";

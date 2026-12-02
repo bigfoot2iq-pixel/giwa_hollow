@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
-import { LaunchpadRequestSection } from "@/components/launchpad/LaunchpadRequestSection";
+import { Suspense } from "react";
+import {
+  LaunchpadRequestSection,
+  LaunchpadRequestSectionFromUrl,
+} from "@/components/launchpad/LaunchpadRequestSection";
 
 export const metadata: Metadata = {
   title: "Create",
@@ -13,18 +17,16 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function CreatePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
-}) {
-  const params = await searchParams;
-  const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
-  const initialId = typeof rawId === "string" ? rawId.trim() : "";
-
+// Static: the page is prerendered and served from the OpenNext cache. The
+// optional `?id=` request reference is read in the browser (see
+// LaunchpadRequestSectionFromUrl), so the URL no longer forces a per-request
+// render.
+export default function CreatePage() {
   return (
     <div className="page-shell">
-      <LaunchpadRequestSection initialId={initialId} />
+      <Suspense fallback={<LaunchpadRequestSection />}>
+        <LaunchpadRequestSectionFromUrl />
+      </Suspense>
     </div>
   );
 }

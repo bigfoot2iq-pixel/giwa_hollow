@@ -1,5 +1,5 @@
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowDownUp, ArrowUpRight, Droplets, Rocket, Ticket } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { NFT_PIECES } from "@/lib/art";

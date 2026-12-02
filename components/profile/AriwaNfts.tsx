@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import {
   AlertTriangle,
   ArrowRight,
@@ -98,7 +98,7 @@ function NftSkeletonGrid() {
   );
 }
 
-function NftEmpty() {
+export function NftEmpty() {
   const piece = ARIWA_PIECES[0];
 
   return (

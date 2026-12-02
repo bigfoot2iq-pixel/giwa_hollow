@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Image from "next/image";
-import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import Link from "@/components/ui/link";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useAccount, useBalance, useSwitchChain } from "wagmi";
-import { formatUnits } from "viem";
+import { formatUnits, isAddress, type Address } from "viem";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -22,7 +23,10 @@ import { useTokenBalance } from "@/lib/hooks";
 import { cn } from "@/lib/utils/cn";
 import { formatCompactNumber } from "@/lib/utils/format";
 import { TokenMark } from "@/components/trade/token-marks";
+import { IS_MARKETPLACE_CONFIGURED } from "@/lib/marketplace/config";
+import { sameAddress } from "@/lib/marketplace/format";
 import { AriwaNfts } from "./AriwaNfts";
+import { ProfileMarketplace } from "./ProfileMarketplace";
 import { WalletAvatar } from "./WalletAvatar";
 
 const EXPLORER_URL =
@@ -96,7 +100,7 @@ function CopyAddressButton({ address }: { address: string }) {
   );
 }
 
-function IdentityCard({ address }: { address: string }) {
+function IdentityCard({ address, isSelf = true }: { address: string; isSelf?: boolean }) {
   return (
     <section className="ui-container relative flex h-full flex-col overflow-hidden rounded-[28px] p-6 sm:p-7">
       <div
@@ -110,8 +114,8 @@ function IdentityCard({ address }: { address: string }) {
 
       <div className="relative flex items-start justify-between gap-3">
         <span className="pill">
-          <span className="live-dot" />
-          connected
+          {isSelf && <span className="live-dot" />}
+          {isSelf ? "connected" : "collector"}
         </span>
         <CopyAddressButton address={address} />
       </div>
@@ -120,7 +124,7 @@ function IdentityCard({ address }: { address: string }) {
         <WalletAvatar address={address} className="size-16" />
         <div className="min-w-0">
           <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-ink-mute">
-            ARIWA resident
+            {isSelf ? "ARIWA resident" : "Collector"}
           </p>
           <h2
             title={address}
@@ -413,7 +417,27 @@ function ConnectedProfile({
         />
       </div>
 
-      <AriwaNfts address={address} />
+      {IS_MARKETPLACE_CONFIGURED ? (
+        <ProfileMarketplace key={address} target={address} isSelf viewer={address} />
+      ) : (
+        <AriwaNfts address={address} />
+      )}
+    </div>
+  );
+}
+
+/** Someone else's wallet (`/profile?address=0x…`): read-only marketplace view. */
+function CollectorProfile({ address, viewer }: { address: Address; viewer?: Address }) {
+  return (
+    <div className="mt-8">
+      <div className="max-w-md">
+        <IdentityCard address={address} isSelf={false} />
+      </div>
+      {IS_MARKETPLACE_CONFIGURED ? (
+        <ProfileMarketplace key={address} target={address} isSelf={false} viewer={viewer} />
+      ) : (
+        <AriwaNfts address={address} />
+      )}
     </div>
   );
 }
@@ -438,7 +462,8 @@ function ConnectPanel() {
           </h2>
           <p className="mt-3.5 max-w-md text-[13px] leading-7 text-ink-soft">
             Connect a wallet to see your Sepolia ETH, your ARIWA balance, and
-            every resident you hold on GIWA Sepolia — gathered in one quiet place.
+            every resident you hold on GIWA Sepolia, then list them, manage
+            your listings and answer offers from one place.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -463,7 +488,8 @@ function ConnectPanel() {
           </div>
 
           <p className="mt-5 text-[10.5px] leading-5 text-ink-mute">
-            Read-only. Your wallet is never asked to sign anything.
+            Connecting never asks you to sign anything. Listing or accepting
+            an offer asks for your approval first.
           </p>
         </div>
 
@@ -522,32 +548,66 @@ function ProfileSkeleton() {
   );
 }
 
-export function ProfileView() {
+function ProfileHeader({ collector = false }: { collector?: boolean }) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-6">
+      <div>
+        <p className="eyebrow">{collector ? "Collector" : "Your corner"}</p>
+        <h1 className="display mt-4 text-[clamp(2.2rem,5vw,3.6rem)] text-ink">
+          {collector ? "Collector" : "Your ARIWA"}{" "}
+          <span className="text-gradient">profile</span>
+        </h1>
+        <p className="mt-3 max-w-xl text-[13px] leading-6 text-ink-soft">
+          {collector
+            ? "The NFTs this wallet holds, its listings, offers and activity on the ARIWA marketplace."
+            : "Your balances, every NFT you hold, your listings and offers — all in one place."}
+        </p>
+      </div>
+
+      <span className="hidden items-center gap-2 rounded-full border border-ink/10 bg-paper/60 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-ink-soft sm:inline-flex">
+        <span className="live-dot" />
+        {giwaSepolia.name}
+      </span>
+    </header>
+  );
+}
+
+function ProfileBody() {
+  const params = useSearchParams();
   const { address, status, chain } = useAccount();
   const connected = status === "connected" && Boolean(address);
   const settling = status === "connecting" || status === "reconnecting";
   const wrongNetwork = connected && Boolean(chain && chain.id !== giwaSepolia.id);
 
+  // `?address=` opens another collector's profile (links from listings,
+  // offers and activity). The connected wallet's own address is the normal view.
+  const raw = params.get("address");
+  const viewing = raw && isAddress(raw) ? (raw as Address) : undefined;
+  const collector = viewing && !(connected && sameAddress(viewing, address)) ? viewing : undefined;
+
+  // Until the wallet reconnects we cannot tell whether `?address=` is the
+  // viewer's own wallet, so do not flash the collector view first.
+  if (viewing && settling) {
+    return (
+      <>
+        <ProfileHeader />
+        <ProfileSkeleton />
+      </>
+    );
+  }
+
+  if (collector) {
+    return (
+      <>
+        <ProfileHeader collector />
+        <CollectorProfile address={collector} viewer={connected ? address : undefined} />
+      </>
+    );
+  }
+
   return (
-    <div className="page-shell">
-      <header className="flex flex-wrap items-end justify-between gap-6">
-        <div>
-          <p className="eyebrow">Your corner</p>
-          <h1 className="display mt-4 text-[clamp(2.2rem,5vw,3.6rem)] text-ink">
-            Your ARIWA <span className="text-gradient">profile</span>
-          </h1>
-          <p className="mt-3 max-w-xl text-[13px] leading-6 text-ink-soft">
-            Your Sepolia ETH, your ARIWA balance, and every resident you hold —
-            all in one place.
-          </p>
-        </div>
-
-        <span className="hidden items-center gap-2 rounded-full border border-ink/10 bg-paper/60 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-ink-soft sm:inline-flex">
-          <span className="live-dot" />
-          {giwaSepolia.name}
-        </span>
-      </header>
-
+    <>
+      <ProfileHeader />
       {settling ? (
         <ProfileSkeleton />
       ) : connected && address ? (
@@ -559,6 +619,24 @@ export function ProfileView() {
       ) : (
         <ConnectPanel />
       )}
+    </>
+  );
+}
+
+export function ProfileView() {
+  return (
+    <div className="page-shell">
+      {/* `useSearchParams` needs a Suspense boundary so the shell still prerenders. */}
+      <Suspense
+        fallback={
+          <>
+            <ProfileHeader />
+            <ProfileSkeleton />
+          </>
+        }
+      >
+        <ProfileBody />
+      </Suspense>
     </div>
   );
 }

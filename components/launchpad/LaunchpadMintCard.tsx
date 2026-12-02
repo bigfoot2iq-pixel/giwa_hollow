@@ -56,6 +56,7 @@ function shortError(error: unknown): string {
 }
 
 const PERMIT_RETRY_DELAYS_MS = [350, 900];
+const ELIGIBILITY_RETRY_DELAYS_MS = [600, 1500];
 
 /**
  * Read the token id the minter actually received from the mint receipt.
@@ -257,9 +258,9 @@ export function LaunchpadMintCard({
 
   const [quantity, setQuantity] = useState(1);
   const [busy, setBusy] = useState(false);
-  // The server render tells us whether this user already minted. Keep it in
-  // state so a permit rejection or a confirmed mint can lock the panel without
-  // a full reload. A prop can only turn this on, never off, so OR-ing it with
+  // `ipMinted` (from the mint-status check) tells us whether this user already
+  // minted. Keep a local flag too so a permit rejection or a confirmed mint can
+  // lock the panel without a full reload. A prop can only turn this on, never off, so OR-ing it with
   // the local flag avoids a state-sync effect.
   const [ipBlocked, setIpBlocked] = useState(false);
   const [hash, setHash] = useState<Hash>();
@@ -274,6 +275,7 @@ export function LaunchpadMintCard({
   );
   const [checkingEligibility, setCheckingEligibility] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
+  const eligibilityRun = useRef(0);
 
   const lastQuantity = useRef(1);
   // Capture the supply this minter saw when they submitted. The success
@@ -431,33 +433,62 @@ export function LaunchpadMintCard({
 
   const checkEligibility = useCallback(async () => {
     if (!address) {
+      eligibilityRun.current += 1;
       setEligibility(null);
       setEligibilityError(null);
       setCheckingEligibility(false);
       return;
     }
 
+    // A wallet switch starts a new check; answers for the old one are dropped.
+    const run = ++eligibilityRun.current;
+    const isCurrent = () => run === eligibilityRun.current;
+
     setCheckingEligibility(true);
     setEligibility(null);
     setEligibilityError(null);
 
-    try {
-      const response = await fetch(
-        `/api/launchpad/eligibility?address=${address}`,
-      );
-      const data = await response.json();
+    // The mint button stays locked until this check answers, so a single
+    // transient failure (an overloaded Worker answering 5xx with an HTML page,
+    // or a dropped connection) is retried before the panel shows an error.
+    let lastError = "Could not check holder access. Please retry.";
+    for (
+      let attempt = 0;
+      attempt <= ELIGIBILITY_RETRY_DELAYS_MS.length;
+      attempt += 1
+    ) {
+      try {
+        const response = await fetch(
+          `/api/launchpad/eligibility?address=${address}`,
+          { headers: { Accept: "application/json" }, cache: "no-store" },
+        );
+        const data = (await response.json().catch(() => null)) as
+          | (EligibilityResponse & { error?: string })
+          | null;
 
-      if (!response.ok) {
-        throw new Error(data.error || "Could not check holder access");
+        if (response.ok && data) {
+          if (isCurrent()) {
+            setEligibility(data);
+            setCheckingEligibility(false);
+          }
+          return;
+        }
+
+        if (data?.error) lastError = data.error;
+        if (response.status < 500) break;
+      } catch {
+        // Network error: retry below.
       }
 
-      setEligibility(data as EligibilityResponse);
-    } catch (error) {
+      if (!isCurrent()) return;
+      if (attempt < ELIGIBILITY_RETRY_DELAYS_MS.length) {
+        await wait(ELIGIBILITY_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+
+    if (isCurrent()) {
       setEligibility(null);
-      setEligibilityError(
-        error instanceof Error ? error.message : "Holder balance check failed",
-      );
-    } finally {
+      setEligibilityError(lastError);
       setCheckingEligibility(false);
     }
   }, [address]);

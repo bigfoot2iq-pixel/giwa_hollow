@@ -1,4 +1,12 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
+
+// Read (not imported): Node's native TypeScript loader would need an import
+// attribute for JSON, which the CommonJS fallback cannot parse.
+const imageVariants = JSON.parse(
+  readFileSync(path.join(process.cwd(), "lib", "image-variants.json"), "utf8"),
+) as { imageSizes: number[]; deviceSizes: number[] };
 
 const isProduction = process.env.NODE_ENV === "production";
 
@@ -42,6 +50,18 @@ const nextConfig: NextConfig = {
     return config;
   },
   images: {
+    // `/_next/image` runs the Worker on every request, and the site's art made
+    // it the largest share of Worker invocations (which count against the
+    // Workers daily request limit). Local images are instead resized to WebP
+    // at build time (scripts/gen-image-variants.mjs, run by `prebuild`) and
+    // served as free static assets by this loader. Remote and API sources
+    // load unoptimized.
+    loader: "custom",
+    loaderFile: "./lib/image-loader.ts",
+    // srcset widths. Every width here has a generated file, so keep this list
+    // short; it is shared with the generator through lib/image-variants.json.
+    imageSizes: imageVariants.imageSizes,
+    deviceSizes: imageVariants.deviceSizes,
     // Only HTTPS upstreams are accepted. The previous `http: **` rule let the
     // image optimizer fetch plaintext hosts (including internal ones on some
     // runtimes), turning /_next/image into an SSRF/bandwidth proxy.
@@ -76,6 +96,13 @@ const nextConfig: NextConfig = {
         source: "/raffles/:path*",
         destination: "/home",
         permanent: false,
+      },
+      // The marketplace account page was folded into /profile. The query
+      // string (`?address=`) is carried over by the redirect.
+      {
+        source: "/marketplace/account",
+        destination: "/profile",
+        permanent: true,
       },
     ];
   },

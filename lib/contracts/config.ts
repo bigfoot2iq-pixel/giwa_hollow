@@ -20,6 +20,14 @@ export const giwaSepolia = defineChain({
       url: "https://sepolia-explorer.giwa.io",
     },
   },
+  // Multicall3 is an OP Stack preinstall at its canonical address. Declaring it
+  // lets viem batch reads (the marketplace reads hundreds of owners/listings).
+  contracts: {
+    multicall3: {
+      address: "0xcA11bde05977b3631167028862bE2a173976CA11",
+      blockCreated: 0,
+    },
+  },
   testnet: true,
 });
 

@@ -4,7 +4,7 @@ import { ProfileView } from "@/components/profile/ProfileView";
 export const metadata: Metadata = {
   title: "Profile",
   description:
-    "Your Sepolia ETH, ARIWA balance, and ARIWA NFT collection on GIWA Sepolia.",
+    "Your Sepolia ETH, ARIWA balance, NFTs, listings and offers on GIWA Sepolia.",
   robots: {
     index: false,
     follow: true,

@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/gen-image-variants.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/gen-image-variants.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -12,7 +14,8 @@
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --keep-vars",
     "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "images": "node scripts/gen-image-variants.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

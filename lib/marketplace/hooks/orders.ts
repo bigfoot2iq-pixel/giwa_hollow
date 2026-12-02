@@ -1,0 +1,383 @@
+"use client";
+
+import { useMemo } from "react";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { usePublicClient } from "wagmi";
+import type { Address, PublicClient } from "viem";
+import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
+import { IS_MARKETPLACE_CONFIGURED, MARKETPLACE_ADDRESS } from "../config";
+import { sameAddress } from "../format";
+import type { MarketCollection, MarketListing, MarketOffer } from "../types";
+import { toEthValue, useAriwaEthRate } from "./collections";
+
+const MARKET = MARKETPLACE_ADDRESS as Address;
+const PAGE = 200n;
+const MAX_ITEMS = 5_000n;
+export const ORDER_REFRESH_MS = 20_000;
+
+type RawListing = {
+  seller: Address;
+  expiry: bigint;
+  active: boolean;
+  collection: Address;
+  createdAt: bigint;
+  currency: Address;
+  tokenId: bigint;
+  price: bigint;
+};
+
+type RawOffer = {
+  bidder: Address;
+  expiry: bigint;
+  active: boolean;
+  isCollectionOffer: boolean;
+  collection: Address;
+  quantity: number;
+  createdAt: bigint;
+  currency: Address;
+  tokenId: bigint;
+  price: bigint;
+};
+
+export function toListing(id: bigint, raw: RawListing, valid: boolean): MarketListing {
+  return {
+    id,
+    seller: raw.seller,
+    expiry: Number(raw.expiry),
+    active: raw.active,
+    collection: raw.collection,
+    createdAt: Number(raw.createdAt),
+    currency: raw.currency,
+    tokenId: raw.tokenId,
+    price: raw.price,
+    valid,
+  };
+}
+
+export function toOffer(id: bigint, raw: RawOffer, valid: boolean): MarketOffer {
+  return {
+    id,
+    bidder: raw.bidder,
+    expiry: Number(raw.expiry),
+    active: raw.active,
+    isCollectionOffer: raw.isCollectionOffer,
+    collection: raw.collection,
+    quantity: Number(raw.quantity),
+    createdAt: Number(raw.createdAt),
+    currency: raw.currency,
+    tokenId: raw.tokenId,
+    price: raw.price,
+    valid,
+  };
+}
+
+type PagedFn =
+  | "getCollectionListings"
+  | "getSellerListings"
+  | "getCollectionOffers"
+  | "getBidderOffers";
+
+async function readAllPages<T>(
+  client: PublicClient,
+  functionName: PagedFn,
+  key: Address,
+  map: (id: bigint, raw: never, valid: boolean) => T,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let offset = 0n; offset < MAX_ITEMS; offset += PAGE) {
+    const [ids, rows, valid, total] = (await client.readContract({
+      address: MARKET,
+      abi: AriwaMarketplaceABI,
+      functionName,
+      args: [key, offset, PAGE],
+    })) as unknown as readonly [readonly bigint[], readonly never[], readonly boolean[], bigint];
+    ids.forEach((id, index) => out.push(map(id, rows[index], valid[index])));
+    if (ids.length === 0 || offset + PAGE >= total) break;
+  }
+  return out;
+}
+
+/** Floor price per currency and the lowest listing by ETH value. */
+export function summarizeListings(listings: MarketListing[], ethPerAriwa: bigint | undefined) {
+  const floorByCurrency = new Map<string, bigint>();
+  let floor: { listing: MarketListing; ethValue: bigint } | undefined;
+  for (const listing of listings) {
+    if (!listing.valid) continue;
+    const key = listing.currency.toLowerCase();
+    const current = floorByCurrency.get(key);
+    if (current === undefined || listing.price < current) floorByCurrency.set(key, listing.price);
+    const ethValue = toEthValue(listing.price, listing.currency, ethPerAriwa);
+    if (ethValue !== undefined && (!floor || ethValue < floor.ethValue)) floor = { listing, ethValue };
+  }
+  return { floorByCurrency, floor };
+}
+
+function collectionListingsQuery(client: PublicClient | undefined, collection: Address | undefined) {
+  return queryOptions({
+    queryKey: ["market", "listings", "collection", collection?.toLowerCase()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
+    refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
+    queryFn: () =>
+      readAllPages(client!, "getCollectionListings", collection!, toListing as never) as Promise<MarketListing[]>,
+  });
+}
+
+/** All open listings of a collection, keyed by token id. */
+export function useCollectionListings(collection: Address | undefined) {
+  const client = usePublicClient();
+  const ethPerAriwa = useAriwaEthRate();
+  const query = useQuery(collectionListingsQuery(client, collection));
+
+  return useMemo(() => {
+    const all = (query.data ?? []) as MarketListing[];
+    const valid = all.filter((listing) => listing.valid);
+    const byToken = new Map<string, MarketListing>();
+    for (const listing of valid) byToken.set(listing.tokenId.toString(), listing);
+    return {
+      ...query,
+      all,
+      listings: valid,
+      byToken,
+      ...summarizeListings(valid, ethPerAriwa),
+      ethPerAriwa,
+    };
+  }, [query, ethPerAriwa]);
+}
+
+/** A seller's listings (including stale ones, flagged by `valid`). */
+export function useSellerListings(seller: Address | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["market", "listings", "seller", seller?.toLowerCase()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && seller),
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: () => readAllPages(client!, "getSellerListings", seller!, toListing as never) as Promise<MarketListing[]>,
+  });
+}
+
+/** Active listing of one token (or null). */
+export function useTokenListing(collection: Address | undefined, tokenId: bigint | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["market", "listings", "token", collection?.toLowerCase(), tokenId?.toString()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: async () => {
+      const id = (await client!.readContract({
+        address: MARKET,
+        abi: AriwaMarketplaceABI,
+        functionName: "tokenListing",
+        args: [collection!, tokenId!],
+      })) as bigint;
+      if (id === 0n) return null;
+      const [raw, valid] = (await client!.readContract({
+        address: MARKET,
+        abi: AriwaMarketplaceABI,
+        functionName: "getListing",
+        args: [id],
+      })) as unknown as readonly [RawListing, boolean];
+      return toListing(id, raw, valid);
+    },
+  });
+}
+
+function collectionOffersQuery(client: PublicClient | undefined, collection: Address | undefined) {
+  return queryOptions({
+    queryKey: ["market", "offers", "collection", collection?.toLowerCase()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: () => readAllPages(client!, "getCollectionOffers", collection!, toOffer as never) as Promise<MarketOffer[]>,
+  });
+}
+
+/** Collection-wide offers, best first. */
+export function useCollectionOffers(collection: Address | undefined) {
+  const client = usePublicClient();
+  const ethPerAriwa = useAriwaEthRate();
+  const query = useQuery(collectionOffersQuery(client, collection));
+  return useMemo(() => {
+    const offers = sortOffers((query.data ?? []).filter((offer) => offer.valid), ethPerAriwa);
+    return { ...query, offers, best: offers[0] };
+  }, [query, ethPerAriwa]);
+}
+
+export interface CollectionOrderSummary {
+  /** Buyable listings right now. */
+  listed: number;
+  /** Lowest listing by ETH value, ARIWA listings included. */
+  floor?: { listing: MarketListing; ethValue: bigint };
+  /** Best collection-wide offer. */
+  bestOffer?: MarketOffer;
+  /** The best offer in wei; undefined when its currency has no rate. */
+  bestOfferEth?: bigint;
+  listingsLoading: boolean;
+  offersLoading: boolean;
+}
+
+/**
+ * Floor, listed count and best offer for several collections at once, in the
+ * same order. Shares the cache with useCollectionListings/useCollectionOffers,
+ * so a table and its rows read one query per collection.
+ */
+export function useCollectionsOrderSummaries(collections: Address[]): CollectionOrderSummary[] {
+  const client = usePublicClient();
+  const ethPerAriwa = useAriwaEthRate();
+  const listings = useQueries({ queries: collections.map((c) => collectionListingsQuery(client, c)) });
+  const offers = useQueries({ queries: collections.map((c) => collectionOffersQuery(client, c)) });
+  return collections.map((_, i) => {
+    const valid = (listings[i]?.data ?? []).filter((listing) => listing.valid);
+    const best = sortOffers((offers[i]?.data ?? []).filter((offer) => offer.valid), ethPerAriwa)[0];
+    return {
+      listed: valid.length,
+      floor: summarizeListings(valid, ethPerAriwa).floor,
+      bestOffer: best,
+      bestOfferEth: best ? toEthValue(best.price, best.currency, ethPerAriwa) : undefined,
+      listingsLoading: listings[i]?.isLoading ?? true,
+      offersLoading: offers[i]?.isLoading ?? true,
+    };
+  });
+}
+
+/** Item offers on one token, best first. */
+export function useTokenOffers(collection: Address | undefined, tokenId: bigint | undefined) {
+  const client = usePublicClient();
+  const ethPerAriwa = useAriwaEthRate();
+  const query = useQuery({
+    queryKey: ["market", "offers", "token", collection?.toLowerCase(), tokenId?.toString()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: async () => {
+      const [ids, rows, valid] = (await client!.readContract({
+        address: MARKET,
+        abi: AriwaMarketplaceABI,
+        functionName: "getTokenOffers",
+        args: [collection!, tokenId!],
+      })) as unknown as readonly [readonly bigint[], readonly RawOffer[], readonly boolean[]];
+      return ids.map((id, index) => toOffer(id, rows[index], valid[index]));
+    },
+  });
+  return useMemo(() => {
+    const offers = sortOffers((query.data ?? []).filter((offer) => offer.valid), ethPerAriwa);
+    return { ...query, offers, best: offers[0] };
+  }, [query, ethPerAriwa]);
+}
+
+/** Offers an account has made (open ones, including expired-but-unrefunded). */
+export function useBidderOffers(bidder: Address | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["market", "offers", "bidder", bidder?.toLowerCase()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && bidder),
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: () => readAllPages(client!, "getBidderOffers", bidder!, toOffer as never) as Promise<MarketOffer[]>,
+  });
+}
+
+export interface ReceivedOffer {
+  offer: MarketOffer;
+  collection: MarketCollection;
+  /** Set for item offers. A collection offer can be filled with any held token. */
+  tokenId?: bigint;
+}
+
+type Holding = { collection: MarketCollection; tokenId: bigint };
+const TOKEN_OFFER_BATCH = 100;
+
+/**
+ * Offers an account can accept: item offers on tokens it holds (one multicall
+ * per 100 tokens) and collection offers on collections it holds (shared with
+ * useCollectionOffers' cache). The account's own offers are left out.
+ * Best first.
+ */
+export function useOffersReceived(account: Address | undefined, holdings: Holding[] | undefined) {
+  const client = usePublicClient();
+  const ethPerAriwa = useAriwaEthRate();
+  const held = useMemo(() => {
+    const map = new Map<string, MarketCollection>();
+    (holdings ?? []).forEach((h) => map.set(h.collection.address.toLowerCase(), h.collection));
+    return [...map.values()];
+  }, [holdings]);
+  const tokenKey = useMemo(
+    () => (holdings ?? []).map((h) => `${h.collection.address.toLowerCase()}:${h.tokenId}`).join(","),
+    [holdings],
+  );
+
+  const collectionQueries = useQueries({ queries: held.map((c) => collectionOffersQuery(client, c.address)) });
+  const tokenQuery = useQuery({
+    queryKey: ["market", "offers", "held-tokens", tokenKey],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && tokenKey),
+    refetchInterval: ORDER_REFRESH_MS,
+    queryFn: async () => {
+      const list = holdings!;
+      const out: MarketOffer[] = [];
+      for (let from = 0; from < list.length; from += TOKEN_OFFER_BATCH) {
+        const chunk = list.slice(from, from + TOKEN_OFFER_BATCH);
+        const results = await client!.multicall({
+          allowFailure: false,
+          contracts: chunk.map((h) => ({
+            address: MARKET,
+            abi: AriwaMarketplaceABI,
+            functionName: "getTokenOffers" as const,
+            args: [h.collection.address, h.tokenId] as const,
+          })),
+        });
+        for (const result of results) {
+          const [ids, rows, valid] = result as unknown as readonly [readonly bigint[], readonly RawOffer[], readonly boolean[]];
+          ids.forEach((id, index) => out.push(toOffer(id, rows[index], valid[index])));
+        }
+      }
+      return out;
+    },
+  });
+
+  const byAddress = new Map(held.map((c) => [c.address.toLowerCase(), c]));
+  const open = (offer: MarketOffer) => offer.valid && !sameAddress(offer.bidder, account);
+  const rows: ReceivedOffer[] = [];
+  collectionQueries.forEach((query, index) => {
+    (query.data ?? []).filter(open).forEach((offer) => rows.push({ offer, collection: held[index] }));
+  });
+  (tokenQuery.data ?? []).filter(open).forEach((offer) => {
+    const collection = byAddress.get(offer.collection.toLowerCase());
+    if (collection) rows.push({ offer, collection, tokenId: offer.tokenId });
+  });
+  const value = (row: ReceivedOffer) => toEthValue(row.offer.price, row.offer.currency, ethPerAriwa) ?? 0n;
+  rows.sort((a, b) => {
+    const av = value(a);
+    const bv = value(b);
+    if (av !== bv) return av > bv ? -1 : 1;
+    return a.offer.createdAt - b.offer.createdAt;
+  });
+
+  return {
+    rows,
+    isLoading: tokenQuery.isLoading || collectionQueries.some((q) => q.isLoading),
+    isError: tokenQuery.isError || collectionQueries.some((q) => q.isError),
+  };
+}
+
+export function sortOffers(offers: MarketOffer[], ethPerAriwa: bigint | undefined) {
+  return [...offers].sort((a, b) => {
+    const av = toEthValue(a.price, a.currency, ethPerAriwa) ?? 0n;
+    const bv = toEthValue(b.price, b.currency, ethPerAriwa) ?? 0n;
+    if (av !== bv) return av > bv ? -1 : 1;
+    return a.createdAt - b.createdAt;
+  });
+}
+
+/** ETH owed to an account after a refused payout. */
+export function usePendingProceeds(account: Address | undefined) {
+  const client = usePublicClient();
+  return useQuery({
+    queryKey: ["market", "pending", account?.toLowerCase()],
+    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && account),
+    refetchInterval: 60_000,
+    queryFn: async () =>
+      (await client!.readContract({
+        address: MARKET,
+        abi: AriwaMarketplaceABI,
+        functionName: "pendingNative",
+        args: [account!],
+      })) as bigint,
+  });
+}

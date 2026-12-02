@@ -1,13 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { AlertTriangle, ChevronDown, Menu, Wallet, X } from "lucide-react";
 import { useAccount } from "wagmi";
 import { useAdminStatus, useTokenBalance, formatCompactBalance } from "@/lib/hooks";
+import { prefetchMarketplace } from "@/lib/marketplace/prefetch";
 import { cn } from "@/lib/utils/cn";
 import { XAccountLink } from "./XAccountLink";
 import { TelegramIconLink } from "./TelegramLink";
@@ -17,6 +19,7 @@ const NAV = [
   { label: "Home", href: "/home" },
   { label: "Profile", href: "/profile" },
   { label: "Trade", href: "/trade" },
+  { label: "Marketplace", href: "/marketplace" },
   { label: "Launchpad", href: "/launchpad" },
   { label: "Create", href: "/create" },
   { label: "Faucet", href: "/faucet" },
@@ -25,9 +28,13 @@ const NAV = [
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const { address } = useAccount();
   const { data: balance } = useTokenBalance(address);
   const { isAdmin } = useAdminStatus(address);
+  // Start the marketplace's chain reads on intent (hover/focus/touch), so the
+  // table is warm by the time the click lands.
+  const warmMarketplace = () => prefetchMarketplace(queryClient);
   // Derive "open" from the current pathname so navigating (including browser
   // back/forward) closes the mobile menu without a setState-in-effect.
   const [openPath, setOpenPath] = useState<string | null>(null);
@@ -75,6 +82,8 @@ export function SiteHeader() {
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
+                onMouseEnter={item.href === "/marketplace" ? warmMarketplace : undefined}
+                onFocus={item.href === "/marketplace" ? warmMarketplace : undefined}
                 className={cn(
                   "rounded-full px-2 py-2 text-[11px] font-medium transition-colors xl:px-3 xl:text-[12.5px]",
                   active
@@ -138,6 +147,9 @@ export function SiteHeader() {
                   key={item.href}
                   href={item.href}
                   onClick={() => setOpenPath(null)}
+                  onMouseEnter={item.href === "/marketplace" ? warmMarketplace : undefined}
+                  onFocus={item.href === "/marketplace" ? warmMarketplace : undefined}
+                  onTouchStart={item.href === "/marketplace" ? warmMarketplace : undefined}
                   className={cn(
                     "rounded-2xl px-4 py-3 text-sm font-medium transition",
                     active

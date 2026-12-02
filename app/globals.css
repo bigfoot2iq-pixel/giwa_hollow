@@ -1287,6 +1287,15 @@ html[data-theme-reveal="to-dark"]::view-transition-new(root) {
   }
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes stepIn {
   from {
     opacity: 0;

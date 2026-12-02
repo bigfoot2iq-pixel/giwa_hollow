@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowUpRight, Check, Share2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { giwaSepolia } from "@/lib/contracts";

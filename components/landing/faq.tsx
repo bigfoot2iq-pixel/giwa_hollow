@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { TELEGRAM_URL, TelegramLogo } from "@/components/layout/TelegramLink";
 

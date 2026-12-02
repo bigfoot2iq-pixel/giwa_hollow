@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { ChartCandlestick, ChartLine, TrendingDown, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { formatCompactNumber } from "@/lib/utils/format";
+import type { PoolActivity, PoolLiquidityMove } from "@/lib/hooks/useSwapPool";
 import { TokenMark } from "./token-marks";
 
 /** A price sample as returned by AriwaSwapPool.getPriceHistory(). */
@@ -19,6 +20,8 @@ type TradeChartProps = {
   /** Live ARIWA-per-ETH mid price, fresher than the last recorded sample. */
   liveTokensPerEth: bigint | undefined;
   feeBps: bigint | undefined;
+  /** Swap and liquidity events behind the volume bars; undefined while loading. */
+  activity?: PoolActivity;
   isLoading?: boolean;
   className?: string;
 };
@@ -26,8 +29,12 @@ type TradeChartProps = {
 type RangeKey = "1H" | "1D" | "1W" | "1M" | "1Y" | "ALL";
 type ChartMode = "area" | "candles";
 
-/** Live views stay readable by keeping roughly this many candles on screen. */
-const TARGET_CANDLES = 160;
+/**
+ * Live views stay readable by keeping at most this many candles on screen.
+ * 100 gives 1-minute candles on 1H and 15-minute candles on 1D: wide enough
+ * that a minute holding a single small trade still reads as its own candle.
+ */
+const TARGET_CANDLES = 100;
 
 type Range = {
   key: RangeKey;
@@ -58,8 +65,32 @@ const BUCKET_STEPS = [
 const PRICE_SCALE = 1e18;
 const PADDING = { top: 16, right: 80, bottom: 26, left: 8 };
 
-type Point = { t: number; p: number };
-type Candle = { t: number; o: number; h: number; l: number; c: number };
+/** Space between the price candles and the volume bars beneath them. */
+const VOLUME_GAP = 8;
+
+/**
+ * `synthetic` marks points the chart adds itself (the window's left-edge seed
+ * and the live "now" sample) so they do not count as recorded activity.
+ */
+type Point = { t: number; p: number; synthetic?: boolean };
+type Candle = {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  /** Recorded price samples (trades or liquidity moves) inside the candle. */
+  samples: number;
+};
+
+type CandleActivity = {
+  /** False when the candle starts before the loaded swap events. */
+  covered: boolean;
+  trades: number;
+  buyEth: number;
+  sellEth: number;
+  liquidity: PoolLiquidityMove[];
+};
 
 function toEthPerToken(tokensPerEth: bigint): number {
   const value = Number(tokensPerEth);
@@ -127,6 +158,25 @@ function formatRate(tokensPerEth: bigint | undefined): string {
   });
 }
 
+/** ETH amounts for volume: small trades keep four decimals instead of reading "0". */
+function formatEth(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value < 0.0001) return "<0.0001";
+  return formatCompactNumber(value, {
+    maximumFractionDigits: value >= 100 ? 1 : value >= 1 ? 2 : 4,
+  });
+}
+
+function formatLiquidityMove(move: PoolLiquidityMove): string {
+  const parts: string[] = [];
+  if (move.eth > 0) parts.push(`${formatEth(move.eth)} ETH`);
+  if (move.tokens > 0) {
+    parts.push(`${formatCompactNumber(move.tokens, { maximumFractionDigits: 2 })} ARIWA`);
+  }
+  const sign = move.side === "add" ? "+" : "−";
+  return `${move.side === "add" ? "Liquidity added" : "Liquidity removed"} ${sign}${parts.join(" / ")}`;
+}
+
 function formatTime(timestamp: number, span: number): string {
   const date = new Date(timestamp * 1_000);
   if (span > 7 * 86_400) return format(date, "MMM d");
@@ -179,6 +229,7 @@ function buildCandles(
   for (const point of points) {
     const key = Math.floor(point.t / bucket) * bucket;
     const candle = byBucket.get(key);
+    const sample = point.synthetic ? 0 : 1;
     if (!candle) {
       byBucket.set(key, {
         t: key,
@@ -186,11 +237,13 @@ function buildCandles(
         h: Math.max(previous, point.p),
         l: Math.min(previous, point.p),
         c: point.p,
+        samples: sample,
       });
     } else {
       candle.h = Math.max(candle.h, point.p);
       candle.l = Math.min(candle.l, point.p);
       candle.c = point.p;
+      candle.samples += sample;
     }
     previous = point.p;
   }
@@ -203,11 +256,60 @@ function buildCandles(
       candles.push(candle);
       last = candle.c;
     } else {
-      candles.push({ t: key, o: last, h: last, l: last, c: last });
+      candles.push({ t: key, o: last, h: last, l: last, c: last, samples: 0 });
     }
   }
 
   return candles;
+}
+
+/** Sum the swaps and liquidity moves that fall inside each candle. */
+function aggregateActivity(
+  candles: Candle[],
+  bucket: number,
+  activity: PoolActivity | undefined,
+): CandleActivity[] {
+  const result = candles.map<CandleActivity>((candle) => ({
+    covered: activity !== undefined && candle.t >= activity.from,
+    trades: 0,
+    buyEth: 0,
+    sellEth: 0,
+    liquidity: [],
+  }));
+  if (!activity || candles.length === 0) return result;
+
+  const first = candles[0].t;
+  const slotOf = (t: number) => {
+    const index = Math.floor((Math.floor(t / bucket) * bucket - first) / bucket);
+    return index >= 0 && index < result.length ? result[index] : undefined;
+  };
+
+  for (const trade of activity.trades) {
+    const slot = slotOf(trade.t);
+    if (!slot) continue;
+    slot.trades += 1;
+    if (trade.side === "buy") slot.buyEth += trade.eth;
+    else slot.sellEth += trade.eth;
+  }
+  for (const move of activity.liquidity) {
+    slotOf(move.t)?.liquidity.push(move);
+  }
+  return result;
+}
+
+/**
+ * Top of the linear volume scale. One whale trade would otherwise flatten
+ * every ordinary bar to a sliver, so the scale stops at twice the 90th
+ * percentile and the rare bigger bar simply fills the pane. Exact numbers are
+ * in the hover card.
+ */
+function volumeScaleMax(volumes: number[]): number {
+  const nonZero = volumes.filter((value) => value > 0).sort((a, b) => a - b);
+  if (nonZero.length === 0) return 0;
+  const max = nonZero[nonZero.length - 1];
+  if (nonZero.length < 8) return max;
+  const p90 = nonZero[Math.floor((nonZero.length - 1) * 0.9)];
+  return Math.min(max, p90 * 2);
 }
 
 /**
@@ -219,6 +321,7 @@ export function TradeChart({
   points,
   liveTokensPerEth,
   feeBps,
+  activity,
   isLoading = false,
   className,
 }: TradeChartProps) {
@@ -268,7 +371,11 @@ export function TradeChart({
       ? toEthPerToken(liveTokensPerEth)
       : undefined;
 
-  /** Normalised, sorted history. Re-sorts only when the on-chain samples move. */
+  /**
+   * Normalised, sorted history. Re-sorts only when the on-chain samples move.
+   * Samples sharing a block timestamp are all kept (the sort is stable), so a
+   * burst of trades in one second still shapes the candle's high and low.
+   */
   const history = useMemo<Point[]>(() => {
     const next: Point[] = [];
 
@@ -276,13 +383,7 @@ export function TradeChart({
       if (sample.tokensPerEth <= 0n) continue;
       const price = toEthPerToken(sample.tokensPerEth);
       if (!Number.isFinite(price) || price <= 0) continue;
-      const t = Number(sample.timestamp);
-      const previous = next[next.length - 1];
-      if (previous && previous.t === t) {
-        previous.p = price;
-        continue;
-      }
-      next.push({ t, p: price });
+      next.push({ t: Number(sample.timestamp), p: price });
     }
 
     next.sort((a, b) => a.t - b.t);
@@ -293,7 +394,7 @@ export function TradeChart({
   const series = useMemo<Point[]>(() => {
     if (history.length === 0) {
       return livePrice !== undefined && Number.isFinite(livePrice)
-        ? [{ t: anchor, p: livePrice }]
+        ? [{ t: anchor, p: livePrice, synthetic: true }]
         : [];
     }
 
@@ -302,9 +403,9 @@ export function TradeChart({
 
     if (livePrice !== undefined && Number.isFinite(livePrice)) {
       if (anchor > last.t) {
-        next.push({ t: anchor, p: livePrice });
+        next.push({ t: anchor, p: livePrice, synthetic: true });
       } else if (last.p !== livePrice) {
-        next.push({ t: last.t, p: livePrice });
+        next.push({ t: last.t, p: livePrice, synthetic: true });
       }
     }
 
@@ -339,7 +440,9 @@ export function TradeChart({
         break;
       }
     }
-    return seed ? [{ t: windowStart, p: seed.p }, ...inside] : inside;
+    return seed
+      ? [{ t: windowStart, p: seed.p, synthetic: true }, ...inside]
+      : inside;
   }, [series, rangeSeconds, windowStart]);
 
   const hasData = visible.length > 0;
@@ -369,10 +472,17 @@ export function TradeChart({
   const plotW = Math.max(1, width - PADDING.left - PADDING.right);
   const plotH = Math.max(1, chartHeight - PADDING.top - PADDING.bottom);
 
+  // Volume bars sit under the candles, the way DEX charts show activity: a
+  // trade too small to move a deep pool's price still gets its bar.
+  const volumeH = Math.round(Math.min(72, Math.max(34, plotH * 0.2)));
+  const priceH = Math.max(1, plotH - volumeH - VOLUME_GAP);
+  const priceBottom = PADDING.top + priceH;
+  const volumeBottom = PADDING.top + plotH;
+
   const xOf = (timestamp: number) =>
     PADDING.left + ((timestamp - xMin) / span) * plotW;
   const yOf = (price: number) =>
-    PADDING.top + ((yMax - price) / (yMax - yMin)) * plotH;
+    PADDING.top + ((yMax - price) / (yMax - yMin)) * priceH;
 
   const bucket = chooseBucket(span);
 
@@ -380,6 +490,26 @@ export function TradeChart({
     () => buildCandles(visible, bucket, xMin, xMax),
     [visible, bucket, xMin, xMax],
   );
+
+  const candleActivity = useMemo(
+    () => aggregateActivity(candles, bucket, activity),
+    [candles, bucket, activity],
+  );
+  const candleVolumes = candleActivity.map((entry) => entry.buyEth + entry.sellEth);
+  const volumeMax = volumeScaleMax(candleVolumes);
+
+  /** Totals for the header, shown only once the swap events cover the whole window. */
+  let windowVolume: { eth: number; trades: number } | null = null;
+  if (activity && hasData && activity.from <= xMin) {
+    let eth = 0;
+    let trades = 0;
+    for (const trade of activity.trades) {
+      if (trade.t < xMin || trade.t > xMax) continue;
+      eth += trade.eth;
+      trades += 1;
+    }
+    windowVolume = { eth, trades };
+  }
 
   const areaPoints = useMemo(() => downsample(visible, 220), [visible]);
 
@@ -407,7 +537,7 @@ export function TradeChart({
   if (areaPoints.length > 0) {
     const firstPoint = areaPoints[0];
     const firstX = xOf(firstPoint.t).toFixed(2);
-    const baseline = (PADDING.top + plotH).toFixed(2);
+    const baseline = priceBottom.toFixed(2);
     let path = `M ${firstX} ${yOf(firstPoint.p).toFixed(2)}`;
 
     for (let index = 1; index < areaPoints.length; index += 1) {
@@ -427,6 +557,7 @@ export function TradeChart({
   }
 
   const candlesSlot = candles.length > 0 ? plotW / candles.length : 0;
+  const bodyWidth = Math.max(1.5, Math.min(10, candlesSlot * 0.62));
 
   let hovered: {
     x: number;
@@ -434,6 +565,7 @@ export function TradeChart({
     time: number;
     price: number;
     candle?: Candle;
+    activity?: CandleActivity;
   } | null = null;
 
   if (hoverIndex !== null) {
@@ -445,6 +577,7 @@ export function TradeChart({
         time: candle.t,
         price: candle.c,
         candle,
+        activity: candleActivity[hoverIndex],
       };
     } else if (mode === "area" && hoverIndex < areaPoints.length) {
       const point = areaPoints[hoverIndex];
@@ -476,7 +609,8 @@ export function TradeChart({
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let index = 0; index < areaPoints.length; index += 1) {
       const distance = Math.abs(xOf(areaPoints[index].t) - x);
-      if (distance < bestDistance) {
+      // `<=` so samples sharing a timestamp resolve to the latest price.
+      if (distance <= bestDistance) {
         bestDistance = distance;
         best = index;
       }
@@ -553,6 +687,18 @@ export function TradeChart({
               <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-mute">
                 H {formatPrice(high, priceSpread)} · L {formatPrice(low, priceSpread)}
               </span>
+              {windowVolume && (
+                <>
+                  <span className="text-ink-faint">·</span>
+                  <span
+                    className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-mute"
+                    title="Swap volume and trade count across the visible window"
+                  >
+                    Vol {formatEth(windowVolume.eth)} ETH · {windowVolume.trades}{" "}
+                    {windowVolume.trades === 1 ? "trade" : "trades"}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -655,7 +801,7 @@ export function TradeChart({
               </defs>
 
               {[0, 1, 2, 3].map((index) => {
-                const y = PADDING.top + (plotH * index) / 3;
+                const y = PADDING.top + (priceH * index) / 3;
                 const value = yMax - ((yMax - yMin) * index) / 3;
                 return (
                   <g key={index}>
@@ -719,18 +865,38 @@ export function TradeChart({
               {mode === "candles" &&
                 candles.map((candle, index) => {
                   const x = PADDING.left + (index + 0.5) * candlesSlot;
-                  const bodyWidth = Math.max(
-                    1.5,
-                    Math.min(10, candlesSlot * 0.62),
-                  );
+                  const openY = yOf(candle.o);
+                  const closeY = yOf(candle.c);
+                  const traded =
+                    candle.samples > 0 ||
+                    candleActivity[index].trades > 0 ||
+                    candle.h !== candle.l;
+
+                  // A minute with no trade is a faint tick at the carried
+                  // price, so it never passes for a small trade's candle.
+                  if (!traded) {
+                    return (
+                      <line
+                        key={candle.t}
+                        x1={x - bodyWidth / 2}
+                        x2={x + bodyWidth / 2}
+                        y1={closeY}
+                        y2={closeY}
+                        stroke="var(--color-ink-faint)"
+                        strokeWidth={1}
+                        opacity={0.45}
+                      />
+                    );
+                  }
+
                   const colour =
                     candle.c >= candle.o
                       ? "var(--color-success)"
                       : "var(--color-danger)";
-                  const openY = yOf(candle.o);
-                  const closeY = yOf(candle.c);
                   const bodyTop = Math.min(openY, closeY);
-                  const bodyHeight = Math.max(1.2, Math.abs(closeY - openY));
+                  // A trade that barely moves the price still gets a body
+                  // tall enough to see.
+                  const bodyHeight = Math.max(2.5, Math.abs(closeY - openY));
 
                   return (
                     <g key={candle.t}>
@@ -755,6 +921,62 @@ export function TradeChart({
                     </g>
                   );
                 })}
+
+              <line
+                x1={PADDING.left}
+                x2={PADDING.left + plotW}
+                y1={volumeBottom}
+                y2={volumeBottom}
+                stroke="var(--line)"
+                strokeWidth={1}
+              />
+              <text
+                x={width - PADDING.right + 9}
+                y={volumeBottom - volumeH + 7}
+                fontSize={8}
+                fill="var(--color-ink-faint)"
+                fontFamily="var(--font-mono)"
+              >
+                VOL
+              </text>
+
+              {candles.map((candle, index) => {
+                const entry = candleActivity[index];
+                const volume = candleVolumes[index];
+                const x = PADDING.left + (index + 0.5) * candlesSlot;
+                const marker =
+                  entry.liquidity.length > 0 ? (
+                    <circle
+                      key={`liquidity-${candle.t}`}
+                      cx={x}
+                      cy={priceBottom + VOLUME_GAP / 2}
+                      r={2.6}
+                      fill="var(--color-iris-strong)"
+                      stroke="var(--color-paper)"
+                      strokeWidth={1}
+                    />
+                  ) : null;
+                if (volume <= 0 || volumeMax <= 0) return marker;
+
+                const height = Math.max(2, Math.min(1, volume / volumeMax) * volumeH);
+                const rising =
+                  candle.c > candle.o ||
+                  (candle.c === candle.o && entry.buyEth >= entry.sellEth);
+                return (
+                  <g key={`volume-${candle.t}`}>
+                    <rect
+                      x={x - bodyWidth / 2}
+                      y={volumeBottom - height}
+                      width={bodyWidth}
+                      height={height}
+                      rx={1}
+                      fill={rising ? "var(--color-success)" : "var(--color-danger)"}
+                      opacity={0.45}
+                    />
+                    {marker}
+                  </g>
+                );
+              })}
 
               {livePrice !== undefined && (
                 <line
@@ -847,7 +1069,7 @@ export function TradeChart({
                     x1={hovered.x}
                     x2={hovered.x}
                     y1={PADDING.top}
-                    y2={PADDING.top + plotH}
+                    y2={volumeBottom}
                     stroke="var(--color-ink-faint)"
                     strokeWidth={1}
                     strokeDasharray="3 3"
@@ -923,7 +1145,27 @@ export function TradeChart({
                     </div>
                   ))}
                 </dl>
-              ) : (
+              ) : null}
+              {hovered.candle && hovered.activity?.covered && (
+                <p className="mt-1.5 border-t border-ink/[0.07] pt-1.5 font-mono text-[9px] text-ink-mute">
+                  Vol{" "}
+                  <span className="tabular-nums text-ink">
+                    {formatEth(hovered.activity.buyEth + hovered.activity.sellEth)} ETH
+                  </span>{" "}
+                  · {hovered.activity.trades}{" "}
+                  {hovered.activity.trades === 1 ? "trade" : "trades"}
+                </p>
+              )}
+              {hovered.candle &&
+                hovered.activity?.liquidity.map((move) => (
+                  <p
+                    key={move.id}
+                    className="mt-0.5 font-mono text-[9px] text-iris-strong"
+                  >
+                    {formatLiquidityMove(move)}
+                  </p>
+                ))}
+              {hovered.candle ? null : (
                 <p className="mt-1 font-header text-sm font-extrabold tracking-[-0.02em] text-ink">
                   {formatPrice(hovered.price, priceSpread)}
                   <span className="ml-1 font-mono text-[8px] font-normal uppercase tracking-[0.12em] text-ink-mute">

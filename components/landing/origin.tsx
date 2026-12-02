@@ -1,5 +1,5 @@
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowUpRight, Sparkles } from "lucide-react";
 import { ART_TONES, NFT_PIECES } from "@/lib/art";
 

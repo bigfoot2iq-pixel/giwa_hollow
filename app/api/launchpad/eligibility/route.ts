@@ -11,6 +11,7 @@ import { HOLDER_CHAINS, getHolderChainRpcUrl } from "@/lib/launchpad/chains";
 import {
   HOLDER_REQUIREMENTS_CONFIG_KEY,
   parseHolderRequirements,
+  type HolderRequirement,
 } from "@/lib/launchpad/config";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,41 @@ interface ChainResult {
   balance: string;
   meets: boolean;
   error: string | null;
+}
+
+// Every connected visitor calls this route, but the requirements only change
+// when an admin edits them. Keep the parsed config per isolate for a short
+// while so most calls skip the Supabase round trip (and its CPU cost).
+const REQUIREMENTS_TTL_MS = 60_000;
+let requirementsCache: {
+  value: HolderRequirement[];
+  fetchedAt: number;
+} | null = null;
+
+async function loadHolderRequirements(): Promise<HolderRequirement[] | null> {
+  if (
+    requirementsCache &&
+    Date.now() - requirementsCache.fetchedAt < REQUIREMENTS_TTL_MS
+  ) {
+    return requirementsCache.value;
+  }
+
+  const supabase = await createServiceClient();
+  const { data, error } = await supabase
+    .from("litvm_raffle_config")
+    .select("value")
+    .eq("key", HOLDER_REQUIREMENTS_CONFIG_KEY)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Error reading launchpad holder requirements:", error);
+    // Serve the last known config rather than blocking every mint panel.
+    return requirementsCache?.value ?? null;
+  }
+
+  const value = parseHolderRequirements(data?.value);
+  requirementsCache = { value, fetchedAt: Date.now() };
+  return value;
 }
 
 export async function GET(request: NextRequest) {
@@ -38,22 +74,14 @@ export async function GET(request: NextRequest) {
     }
 
     const address = rawAddress as `0x${string}`;
-    const supabase = await createServiceClient();
-    const { data, error } = await supabase
-      .from("litvm_raffle_config")
-      .select("value")
-      .eq("key", HOLDER_REQUIREMENTS_CONFIG_KEY)
-      .maybeSingle();
+    const requirements = await loadHolderRequirements();
 
-    if (error) {
-      console.error("Error reading launchpad holder requirements:", error);
+    if (!requirements) {
       return NextResponse.json(
         { error: "Could not load holder requirements" },
         { status: 500 }
       );
     }
-
-    const requirements = parseHolderRequirements(data?.value);
 
     if (requirements.length === 0) {
       return NextResponse.json(

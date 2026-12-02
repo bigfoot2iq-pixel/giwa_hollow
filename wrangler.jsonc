@@ -1,6 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "main": ".open-next/worker.js",
+  // Thin wrapper around the generated .open-next/worker.js: serves the IPFS
+  // media mirror route before the Next.js server loads (see worker.ts).
+  "main": "worker.ts",
   "name": "giwa-hollow",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": [
@@ -36,12 +38,22 @@
       // only public surface.
       "binding": "NFT_BUCKET",
       "bucket_name": "ariwa-nft"
+    },
+    {
+      // Public IPFS media mirror (lib/media). Served to browsers through the
+      // bucket's custom domain (NEXT_PUBLIC_MEDIA_URL, e.g. media.ariwa.xyz),
+      // which does not run the Worker; the Worker only writes misses here via
+      // /media/ipfs/*. Holds content-addressed (immutable) public files only.
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "ariwa-media"
     }
   ],
   "images": {
     // Backs next/image optimization (/_next/image).
     "binding": "IMAGES"
   },
+  // No per-version preview URLs (<id>-giwa-hollow.*.workers.dev); prod only.
+  "preview_urls": false,
   "observability": {
     "enabled": true
   }

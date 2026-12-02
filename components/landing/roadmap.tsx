@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowUpRight, CircleDollarSign, Palette, Ticket } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 

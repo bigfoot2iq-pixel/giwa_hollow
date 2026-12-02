@@ -1,5 +1,5 @@
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowUpRight } from "lucide-react";
 import { XLogo } from "./XAccountLink";
 import { TELEGRAM_URL, TelegramLogo } from "./TelegramLink";
@@ -7,6 +7,7 @@ import { TELEGRAM_URL, TelegramLogo } from "./TelegramLink";
 const PRODUCT = [
   { label: "Profile", href: "/profile" },
   { label: "Trade ARIWA", href: "/trade" },
+  { label: "Marketplace", href: "/marketplace" },
   { label: "Launchpad", href: "/launchpad" },
   { label: "Create", href: "/create" },
   { label: "Faucet", href: "/faucet" },

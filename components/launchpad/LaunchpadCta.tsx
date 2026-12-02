@@ -1,5 +1,5 @@
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { ArrowRight, Send } from "lucide-react";
 import { ARIWA_PIECES } from "@/lib/art";
 

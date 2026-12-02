@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { isAddress, zeroAddress } from "viem";
-import { useReadContract, useReadContracts } from "wagmi";
+import { useQuery } from "@tanstack/react-query";
+import { useAccount, useReadContract, useReadContracts } from "wagmi";
 import { AriwaNFTABI, giwaSepolia, LAUNCHPAD_NFT_ADDRESS } from "@/lib/contracts";
+import type { IpMintStatus } from "@/lib/launchpad/mint-permit";
 import { LaunchpadCta } from "./LaunchpadCta";
 import { LaunchpadFaq } from "./LaunchpadFaq";
 import { LaunchpadMintCard } from "./LaunchpadMintCard";
@@ -28,6 +30,19 @@ const LAUNCHPAD_ADDRESS =
 // interval in background tabs.
 const LIVE_MINT_REFRESH_MS = 5_000;
 
+// Whether this user's network already minted barely changes, so one answer per
+// minute is plenty. The permit route re-checks it anyway when they click Mint.
+const IP_STATUS_STALE_MS = 60_000;
+
+async function fetchIpMintStatus(): Promise<IpMintStatus | null> {
+  const response = await fetch("/api/launchpad/mint-permit", {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  if (!response.ok) return null;
+  return (await response.json().catch(() => null)) as IpMintStatus | null;
+}
+
 const subscribeToHydration = () => () => {};
 const clientHydrationSnapshot = () => true;
 const serverHydrationSnapshot = () => false;
@@ -37,11 +52,22 @@ const serverHydrationSnapshot = () => false;
  * supply floor, then hands the same values to the summary and the mint panel so
  * both surfaces always agree.
  *
- * `ipMinted` comes from the server render: if this user already handled their
- * mint, the panel starts locked instead of flashing a live button.
+ * The page itself is static (served from the cache, so it costs no render),
+ * and whether this user already used their mint is asked once a wallet is
+ * connected, which is the only time the panel can act on it.
  */
-export function LaunchpadMint({ ipMinted = false }: { ipMinted?: boolean }) {
+export function LaunchpadMint() {
   const configured = Boolean(LAUNCHPAD_ADDRESS);
+  const { isConnected } = useAccount();
+
+  const { data: ipStatus } = useQuery({
+    queryKey: ["launchpad", "ip-mint-status"],
+    queryFn: fetchIpMintStatus,
+    enabled: configured && isConnected,
+    staleTime: IP_STATUS_STALE_MS,
+    retry: 1,
+  });
+  const ipMinted = ipStatus?.used === true;
 
   // React Query can hold launchpad data in its client cache, so the server and
   // the first client render must both start from the neutral state. This flag
@@ -89,14 +115,6 @@ export function LaunchpadMint({ ipMinted = false }: { ipMinted?: boolean }) {
         functionName: "paymentToken",
       },
     ],
-    query: { enabled: configured },
-  });
-
-  const { data: collectionName } = useReadContract({
-    address: LAUNCHPAD_ADDRESS,
-    chainId: giwaSepolia.id,
-    abi: AriwaNFTABI,
-    functionName: "name",
     query: { enabled: configured },
   });
 
@@ -255,10 +273,9 @@ export function LaunchpadMint({ ipMinted = false }: { ipMinted?: boolean }) {
       (isError || (isMintedError && onChainMinted === undefined)),
   });
 
-  const displayName =
-    hydrated && typeof collectionName === "string" && collectionName.trim()
-      ? collectionName
-      : "ARIWA";
+  // The contract's on-chain name is "ARIWA NFT"; the page shows the shorter
+  // brand title instead.
+  const displayName = "ARIWA";
   const displaySymbol =
     hydrated && typeof collectionSymbol === "string" && collectionSymbol.trim()
       ? collectionSymbol

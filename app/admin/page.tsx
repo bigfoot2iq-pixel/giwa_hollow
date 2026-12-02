@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/ui/link";
 import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import { parseEther, formatEther } from "viem";
 import { format } from "date-fns";
@@ -17,6 +17,7 @@ import { RafflesMaintenanceToggle } from "@/components/admin/RafflesMaintenanceT
 import { LaunchpadSettings } from "@/components/admin/LaunchpadSettings";
 import { LaunchpadRequests } from "@/components/admin/LaunchpadRequests";
 import { SwapPoolSettings } from "@/components/admin/SwapPoolSettings";
+import { MarketplaceAdmin } from "@/components/admin/MarketplaceAdmin";
 import { formatCompactNumber } from "@/lib/utils/format";
 
 interface AdminData {
@@ -40,10 +41,11 @@ interface AdminData {
 type RaffleScope = "all" | "platform" | "community";
 const PAGE_SIZE = 20;
 
-type AdminTab = "launchpad" | "trade" | "token" | "game" | "raffles";
+type AdminTab = "launchpad" | "marketplace" | "trade" | "token" | "game" | "raffles";
 
 const ADMIN_TABS = [
   { id: "launchpad", label: "Launchpad", icon: "rocket_launch" },
+  { id: "marketplace", label: "Marketplace", icon: "storefront" },
   { id: "trade", label: "Swap pool", icon: "swap_horiz" },
   { id: "token", label: "ARIWA token", icon: "toll" },
   { id: "game", label: "Game", icon: "sports_esports" },
@@ -299,6 +301,35 @@ export default function AdminDashboard() {
 
           <LaunchpadSettings />
           <LaunchpadRequests />
+        </div>
+      )}
+
+      {/* Marketplace */}
+      {activeTab === "marketplace" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 className="font-header text-2xl font-extrabold tracking-[-0.03em] text-ink">
+                NFT Marketplace
+              </h2>
+              <p className="mt-2 max-w-2xl text-[13px] leading-6 text-ink-soft">
+                Set the platform fee and payment currencies, launch and pause
+                collections, and review listing requests from creators. A
+                requested collection only goes live when you launch it here.
+              </p>
+            </div>
+            <Link
+              href="/marketplace"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-soft h-11 px-4 text-[11px]"
+            >
+              <span className="material-symbols-outlined text-base">open_in_new</span>
+              View marketplace
+            </Link>
+          </div>
+
+          <MarketplaceAdmin />
         </div>
       )}
 
