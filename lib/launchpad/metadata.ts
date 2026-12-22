@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 
 /**
- * Shared metadata for the launchpad surface. It is served from both "/" (the
- * default entry point) and "/launchpad", so the two routes stay in sync.
+ * Metadata for the launchpad page at "/launchpad".
  */
 export const launchpadMetadata: Metadata = {
   title: "Launchpad",

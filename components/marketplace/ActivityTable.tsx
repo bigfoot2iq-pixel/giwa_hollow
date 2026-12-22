@@ -182,14 +182,24 @@ export function ActivityTable({
 }) {
   const { registry } = useCurrencies();
   const [active, setActive] = useState<Set<FilterId>>(new Set());
-  const [limit, setLimit] = useState(50);
+  // Paint the latest 10 rows first; "Show more" adds another 10 on demand.
+  const [limit, setLimit] = useState(10);
   const byAddress = useMemo(
     () => new Map(collections.map((c) => [c.address.toLowerCase(), c])),
     [collections],
   );
 
   const filtered = useMemo(() => {
-    const list = items ?? [];
+    // Always show the latest activity first, regardless of source ordering.
+    const list = [...(items ?? [])].sort(
+      (a, b) =>
+        b.timestamp - a.timestamp ||
+        (a.blockNumber === b.blockNumber
+          ? b.logIndex - a.logIndex
+          : a.blockNumber > b.blockNumber
+            ? -1
+            : 1),
+    );
     if (active.size === 0) return list;
     const kinds = new Set<string>(FILTERS.filter((f) => active.has(f.id)).flatMap((f) => [...f.kinds]));
     return list.filter((item) => kinds.has(item.kind));
@@ -314,7 +324,7 @@ export function ActivityTable({
           )}
           {filtered.length > limit && (
             <div className="border-t border-ink/[0.06] p-3 text-center">
-              <button type="button" onClick={() => setLimit((l) => l + 50)} className="btn-ghost h-9! px-4! text-[11px]!">
+              <button type="button" onClick={() => setLimit((l) => l + 10)} className="btn-ghost h-9! px-4! text-[11px]!">
                 Show more
               </button>
             </div>

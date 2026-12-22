@@ -4,7 +4,7 @@ import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
 import { ERC721_ABI, ERC721_INTERFACE_ID } from "./abis";
 import { MARKETPLACE_ADDRESS } from "./config";
 
-function serverClient() {
+export function serverClient() {
   const primary = process.env.RPC_URL || process.env.NEXT_PUBLIC_RPC_URL || "https://sepolia-rpc.giwa.io";
   const backup = process.env.GIWA_FALLBACK_RPC_URL || "https://giwa-sepolia-testnet.api.pocket.network";
   return createPublicClient({

@@ -11,6 +11,7 @@ import { useAccount } from "wagmi";
 import { useAdminStatus, useTokenBalance, formatCompactBalance } from "@/lib/hooks";
 import { prefetchMarketplace } from "@/lib/marketplace/prefetch";
 import { cn } from "@/lib/utils/cn";
+import { NewTag } from "@/components/ui/new-tag";
 import { XAccountLink } from "./XAccountLink";
 import { TelegramIconLink } from "./TelegramLink";
 import { ThemeToggle } from "./ThemeToggle";
@@ -24,6 +25,7 @@ const NAV = [
   { label: "Create", href: "/create" },
   { label: "Faucet", href: "/faucet" },
   { label: "Leaderboard", href: "/leaderboard" },
+  { label: "Points", href: "/points", isNew: true },
 ] as const;
 
 export function SiteHeader() {
@@ -39,13 +41,13 @@ export function SiteHeader() {
   // back/forward) closes the mobile menu without a setState-in-effect.
   const [openPath, setOpenPath] = useState<string | null>(null);
   const open = openPath === pathname;
-  const navItems: { label: string; href: string }[] = isAdmin
+  const navItems: { label: string; href: string; isNew?: boolean }[] = isAdmin
     ? [...NAV, { label: "Admin", href: "/admin" }]
     : [...NAV];
 
-  // "/" now serves the launchpad, so keep the Launchpad item highlighted there.
+  // "/" redirects to the marketplace, so keep the Marketplace item highlighted there.
   const isActive = (href: string) => {
-    if (href === "/launchpad" && pathname === "/") return true;
+    if (href === "/marketplace" && pathname === "/") return true;
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
@@ -85,13 +87,18 @@ export function SiteHeader() {
                 onMouseEnter={item.href === "/marketplace" ? warmMarketplace : undefined}
                 onFocus={item.href === "/marketplace" ? warmMarketplace : undefined}
                 className={cn(
-                  "rounded-full px-2 py-2 text-[11px] font-medium transition-colors xl:px-3 xl:text-[12.5px]",
+                  "rounded-full px-1.5 py-2 text-[10.5px] font-medium transition-colors xl:px-3 xl:text-[12.5px]",
                   active
                     ? "bg-ink text-cream shadow-[0_6px_14px_-8px_rgba(39,33,50,0.7)]"
                     : "text-ink-soft hover:bg-ink/[0.05] hover:text-ink",
                 )}
               >
-                {item.label}
+                <span className="inline-flex items-center gap-1">
+                  {item.label}
+                  {item.isNew && (
+                    <NewTag className="px-1.5 py-[2px] text-[7px] tracking-[0.1em]" />
+                  )}
+                </span>
               </Link>
             );
           })}
@@ -157,7 +164,12 @@ export function SiteHeader() {
                       : "bg-paper/60 text-ink-soft hover:bg-paper hover:text-ink",
                   )}
                 >
-                  {item.label}
+                  <span className="inline-flex items-center gap-1.5">
+                    {item.label}
+                    {item.isNew && (
+                      <NewTag className="px-1.5 py-[2px] text-[7.5px] tracking-[0.1em]" />
+                    )}
+                  </span>
                 </Link>
               );
             })}

@@ -119,6 +119,29 @@ log API for activity), so the marketplace adds no Worker API traffic except the 
 form. Run `supabase/migrations/20261120_marketplace_requests.sql` once for the request
 inbox; until then the form and admin inbox show a "not set up" state.
 
+- **Wallet points** — `/marketplace` and profiles show each wallet's combined points, and
+  `/leaderboard` ranks wallets by that total by default (the ARIWA Token tab keeps the
+  token-holder table). Points are an off-chain wallet ledger (not an on-chain token):
+  activity on the **ARIWA collection** and **ARIWA token buy/sell trades** credits the
+  separate `ariwa` pool, and activity on **all other launched collections** credits the
+  shared `other` pool; user-facing balances and the leaderboard sum both pools into one
+  total. Each pool has its own admin-controlled rolling interval in hours
+  (`window_hours`), and one rule per activity (buy, sell, buy ARIWA token, sell ARIWA token,
+  listing, item offer, collection offer, transfer, mint) with a points amount. ARIWA token
+  rules can only belong to the `ariwa` pool. Within its interval a wallet earns each
+  activity rule once; extra activity for that rule in the interval is not awarded again,
+  and activity older than the interval is ignored. The migration seeds starter test rules
+  of 200 points per buy and 100 per sell in both pools. The server scans marketplace,
+  collection and swap-pool logs inside each interval and inserts each log
+  (`txHash:logIndex`) once, so a sale's settlement transfer is not double-counted as a
+  transfer. Configure intervals/rules and force a sync in
+  **Admin → Marketplace → Marketplace points**; Recent awards shows the 10 latest entries
+  and loads 10 older ones at a time. Run
+  `supabase/migrations/20261220_marketplace_points.sql` to create the tables (safe to re-run
+  to upgrade earlier preview tables), then
+  `supabase/migrations/20261221_marketplace_points_leaderboard.sql` for the combined-points
+  leaderboard RPC; until then points surfaces show a "not set up" state.
+
 **Static collection assets** (trait filters, rarity, instant thumbnails):
 
 ```bash

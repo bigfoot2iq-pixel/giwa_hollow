@@ -44,6 +44,8 @@ export const CACHE = {
   holders: cacheControl({ browser: 60, cdn: 300, swr: 600 }),
   /** Game leaderboard: a single Postgres RPC, polled from the leaderboard tab. */
   leaderboard: cacheControl({ browser: 30, cdn: 60, swr: 300 }),
+  /** Marketplace points leaderboard: one aggregated ledger query, polled like the game table. */
+  pointsLeaderboard: cacheControl({ browser: 30, cdn: 60, swr: 300 }),
   /** Raffle list: on-chain fan-out + entry reconciliation. Highest traffic route. */
   raffles: cacheControl({ browser: 10, cdn: 30, swr: 120 }),
   /** Single raffle detail. */

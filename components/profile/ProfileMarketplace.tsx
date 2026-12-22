@@ -11,8 +11,11 @@ import {
   OffersReceivedPanel,
 } from "@/components/marketplace/AccountPanels";
 import { Tabs } from "@/components/marketplace/ui";
+import { NewTag } from "@/components/ui/new-tag";
 import { formatAmount } from "@/lib/marketplace/format";
+import { formatPoints } from "@/lib/marketplace/points";
 import { useMarketCollections } from "@/lib/marketplace/hooks/collections";
+import { useMarketplacePoints } from "@/lib/marketplace/hooks/points";
 import {
   useBidderOffers,
   useOffersReceived,
@@ -41,13 +44,16 @@ export function ProfileMarketplace({
   viewer?: Address;
 }) {
   const { data: collections } = useMarketCollections();
+  const [tab, setTab] = useState<Tab>("collected");
   const owned = useOwnedTokens(target, collections);
   const sellerListings = useSellerListings(target);
   const bidderOffers = useBidderOffers(target);
-  const received = useOffersReceived(target, owned.data);
+  // Offers received can fan out into one multicall per 100 held tokens plus
+  // every held collection's offer book; defer it until that tab is opened.
+  const received = useOffersReceived(target, owned.data, { enabled: tab === "offers-received" });
   const pending = usePendingProceeds(isSelf ? target : undefined);
+  const points = useMarketplacePoints(target);
   const flow = useTxFlow();
-  const [tab, setTab] = useState<Tab>("collected");
 
   const activeListings = (sellerListings.data ?? []).filter((l) => l.valid);
   const openOffers = bidderOffers.data ?? [];
@@ -72,15 +78,23 @@ export function ProfileMarketplace({
 
         <div className="flex flex-wrap items-center gap-2">
           {[
-            ["Items", owned.data?.length],
-            ["Listed", activeListings.length],
-            ["Offers", openOffers.length],
-          ].map(([label, value]) => (
+            { label: "Items", value: owned.data?.length },
+            { label: "Listed", value: activeListings.length },
+            { label: "Offers", value: openOffers.length },
+            {
+              label: "Points",
+              value: points.data?.wallet ? formatPoints(points.data.wallet.total) : undefined,
+              isNew: true,
+            },
+          ].map(({ label, value, isNew }) => (
             <div
-              key={label as string}
+              key={label}
               className="rounded-2xl border border-ink/[0.08] bg-paper/60 px-4 py-2.5 text-center"
             >
-              <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-ink-mute">{label}</p>
+              <p className="flex items-center justify-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.16em] text-ink-mute">
+                {label}
+                {isNew && <NewTag className="px-1.5 py-[2px] text-[8px] tracking-[0.1em]" />}
+              </p>
               <p className="mt-0.5 font-header text-lg font-extrabold text-ink">{value ?? "—"}</p>
             </div>
           ))}
@@ -120,7 +134,7 @@ export function ProfileMarketplace({
           {
             id: "offers-received",
             label: "Offers received",
-            count: owned.data === undefined || received.isLoading ? undefined : received.rows.length,
+            count: owned.data === undefined || !received.fetched ? undefined : received.rows.length,
           },
           { id: "activity", label: "Activity" },
         ]}
@@ -158,7 +172,7 @@ export function ProfileMarketplace({
         {tab === "offers-received" && (
           <OffersReceivedPanel
             rows={received.rows}
-            isLoading={owned.isLoading || received.isLoading}
+            isLoading={owned.isLoading || received.isLoading || !received.fetched}
             isError={owned.isError || received.isError}
             owned={owned.data}
             isSelf={isSelf}

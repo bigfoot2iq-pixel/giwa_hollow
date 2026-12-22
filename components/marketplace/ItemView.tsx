@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/components/ui/link";
 import { useAccount, useReadContract } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
@@ -70,6 +70,7 @@ import {
   type DialogItem,
 } from "./dialogs";
 import { NftCard } from "./NftCard";
+import { PointsReward } from "./PointsReward";
 import { AddressLink, CopyButton, EmptyState, NftImage, PriceTag, Skeleton, Tabs, VerifiedBadge } from "./ui";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
@@ -115,7 +116,6 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
   const listingQuery = useTokenListing(collection.address, tokenId);
   const tokenOffers = useTokenOffers(collection.address, tokenId);
   const collectionOffers = useCollectionOffers(collection.address);
-  const collectionListings = useCollectionListings(collection.address);
   const history = useTokenHistory(collection.address, tokenId);
   const lastSaleRead = useReadContract({
     address: MARKET,
@@ -132,6 +132,35 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
   const [dialog, setDialog] = useState<null | "buy" | "list" | "offer" | "transfer">(null);
   const [accepting, setAccepting] = useState<MarketOffer | null>(null);
   const [tab, setTab] = useState<"activity" | "offers">("activity");
+  const [nearCollection, setNearCollection] = useState(false);
+  const moreSentinelRef = useRef<HTMLDivElement>(null);
+  // The whole collection's listing book is only needed for "More from" and
+  // dialog floor hints; for busy collections it can be a big read, so wait
+  // until the bottom of the item page approaches or a dialog asks for it.
+  const collectionListings = useCollectionListings(collection.address, {
+    enabled: nearCollection || tab === "offers" || dialog === "list" || dialog === "offer",
+  });
+
+  useEffect(() => {
+    if (nearCollection) return;
+    const el = moreSentinelRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      const timer = window.setTimeout(() => setNearCollection(true), 0);
+      return () => window.clearTimeout(timer);
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearCollection(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "700px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [nearCollection]);
 
   const ownerAddress = owner.data ?? undefined;
   const isOwner = sameAddress(ownerAddress, address);
@@ -400,6 +429,22 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
                   </button>
                 )}
               </div>
+
+              <div className="mt-3 flex flex-wrap gap-1.5 empty:hidden">
+                {isOwner ? (
+                  <>
+                    <PointsReward collection={collection} activity="listing" variant="pill" />
+                    <PointsReward collection={collection} activity="transfer" variant="pill" />
+                  </>
+                ) : listing ? (
+                  <>
+                    <PointsReward collection={collection} activity="sale" variant="pill" />
+                    <PointsReward collection={collection} activity="offer" variant="pill" />
+                  </>
+                ) : (
+                  <PointsReward collection={collection} activity="offer" variant="pill" />
+                )}
+              </div>
             </div>
           </section>
 
@@ -451,6 +496,7 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
                             <OfferRow
                               key={offer.id.toString()}
                               offer={offer}
+                              collection={collection}
                               registry={registry}
                               viewer={address}
                               isOwner={isOwner}
@@ -471,6 +517,7 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
         </div>
       </div>
 
+      <div ref={moreSentinelRef} aria-hidden="true" className="h-px" />
       {more.length > 0 && (
         <section className="mt-12">
           <div className="mb-4 flex items-end justify-between gap-4">
@@ -530,6 +577,7 @@ function EthHint({ amount, currency, ethPerAriwa }: { amount: bigint; currency: 
 
 function OfferRow({
   offer,
+  collection,
   registry,
   viewer,
   isOwner,
@@ -539,6 +587,7 @@ function OfferRow({
   flow,
 }: {
   offer: MarketOffer;
+  collection: MarketCollection;
   registry: Map<string, CurrencyInfo>;
   viewer?: Address;
   isOwner: boolean;
@@ -579,7 +628,10 @@ function OfferRow({
             Cancel
           </button>
         ) : isOwner ? (
-          <button type="button" onClick={onAccept} className="btn-ink h-8! px-3! text-[11px]!">Accept</button>
+          <div className="flex flex-col items-end gap-1">
+            <PointsReward collection={collection} activity="sell" variant="line" />
+            <button type="button" onClick={onAccept} className="btn-ink h-8! px-3! text-[11px]!">Accept</button>
+          </div>
         ) : null}
       </td>
     </tr>

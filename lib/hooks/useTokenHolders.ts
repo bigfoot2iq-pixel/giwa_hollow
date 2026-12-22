@@ -34,7 +34,7 @@ export function useTokenHolders(options: UseTokenHoldersOptions = {}) {
   } = options
 
   const [holders, setHolders] = useState<Holder[]>([])
-  const [isLoading, setIsLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(Boolean(tokenAddress))
   const [error, setError] = useState<string | null>(null)
   const [totalHolders, setTotalHolders] = useState(0)
   const [totalPages, setTotalPages] = useState(0)
@@ -93,12 +93,6 @@ export function useTokenHolders(options: UseTokenHoldersOptions = {}) {
     await fetchHolders(1, true)
   }, [fetchHolders])
 
-  useEffect(() => {
-    if (tokenAddress) {
-      fetchHolders(1)
-    }
-  }, [tokenAddress, fetchHolders])
-
   // Auto-refresh, paused while the tab is hidden.
   usePolling(() => fetchHolders(1, true), refreshInterval, autoRefresh && !!tokenAddress)
 
@@ -106,10 +100,13 @@ export function useTokenHolders(options: UseTokenHoldersOptions = {}) {
     setHolders([])
     setCurrentPage(1)
     setHasMore(false)
+    setError(null)
     if (tokenAddress) {
       fetchHolders(1)
+    } else {
+      setIsLoading(false)
     }
-  }, [tokenAddress])
+  }, [tokenAddress, fetchHolders])
 
   return {
     holders,

@@ -27,8 +27,8 @@ import {
 import { salesScanStart } from "./rankings";
 import type { ActivityItem } from "./types";
 
-const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
-const SALE_TOPIC = encodeEventTopics({ abi: AriwaMarketplaceABI, eventName: "Sale" })[0] as Hex;
+export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
+export const SALE_TOPIC = encodeEventTopics({ abi: AriwaMarketplaceABI, eventName: "Sale" })[0] as Hex;
 const COLLECTION_OFFER_TOKEN_ID = (1n << 256n) - 1n;
 const RPC_CHUNK = 10_000n;
 const MAX_EXPLORER_PAGES = 8;
@@ -42,6 +42,18 @@ const MAX_SALE_PAGES = 50;
 const MAX_FEED_PAGES = 10;
 /** Without the explorer, how far back the RPC fallback looks on GIWA. */
 const RPC_FALLBACK_LOOKBACK = 100_000n;
+/** Explorer v1 returns at most this many logs per getLogs call. */
+const EXPLORER_LOG_LIMIT = 1000;
+/** Newest events loaded for the collection, item and profile activity tables. */
+const MARKET_ACTIVITY_LIMIT = 30;
+/** Block span of the first window when walking activity newest-first. */
+const ACTIVITY_INITIAL_SPAN = 4_000n;
+/** Upper bound on explorer requests for one activity scan. */
+const ACTIVITY_MAX_REQUESTS = 24;
+/** How long a head-block answer is reused across activity scans. */
+const HEAD_CACHE_MS = 5_000;
+/** How long a fetched activity feed is reused across calls. */
+const FEED_REUSE_MS = 10_000;
 
 const TRANSFER_ABI = [
   {
@@ -55,7 +67,7 @@ const TRANSFER_ABI = [
   },
 ] as const;
 
-interface RawLog {
+export interface RawLog {
   address: Address;
   topics: Hex[];
   data: Hex;
@@ -68,11 +80,13 @@ interface RawLog {
 export const addressTopic = (address: Address) => pad(address.toLowerCase() as Hex, { size: 32 });
 export const uintTopic = (value: bigint) => pad(toHex(value), { size: 32 });
 
-interface LogQuery {
+export interface LogQuery {
   address: Address;
   /** Topic filters by position (0 = event signature). */
   topics: (Hex | null)[];
   fromBlock: bigint;
+  /** Inclusive upper bound. Omitted scans to the latest block. */
+  toBlock?: bigint;
 }
 
 interface ExplorerLogsPage {
@@ -82,13 +96,17 @@ interface ExplorerLogsPage {
 }
 
 /** One page (the explorer returns up to 1,000 matches, oldest first). */
-async function explorerLogsPage(query: LogQuery, fromBlock: bigint): Promise<ExplorerLogsPage> {
+async function explorerLogsPage(
+  query: LogQuery,
+  fromBlock: bigint,
+  signal?: AbortSignal,
+): Promise<ExplorerLogsPage> {
   const params = new URLSearchParams({
     module: "logs",
     action: "getLogs",
     address: query.address,
     fromBlock: fromBlock.toString(),
-    toBlock: "latest",
+    toBlock: query.toBlock !== undefined ? query.toBlock.toString() : "latest",
   });
   query.topics.forEach((topic, index) => {
     if (topic) params.set(`topic${index}`, topic);
@@ -98,8 +116,10 @@ async function explorerLogsPage(query: LogQuery, fromBlock: bigint): Promise<Exp
     params.set(`topic${ids[i]}_${ids[i + 1]}_opr`, "and");
   }
 
+  const timeout = AbortSignal.timeout(12_000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const response = await fetch(`${EXPLORER_URL}/api?${params}`, {
-    signal: AbortSignal.timeout(12_000),
+    signal: requestSignal,
   });
   if (!response.ok) throw new Error(`Explorer logs ${response.status}`);
   const body = (await response.json()) as {
@@ -140,7 +160,7 @@ async function explorerLogsPage(query: LogQuery, fromBlock: bigint): Promise<Exp
   return { logs, next };
 }
 
-async function explorerLogs(query: LogQuery, maxPages = MAX_EXPLORER_PAGES): Promise<RawLog[]> {
+export async function explorerLogs(query: LogQuery, maxPages = MAX_EXPLORER_PAGES): Promise<RawLog[]> {
   const out = new Map<string, RawLog>();
   let from = query.fromBlock;
 
@@ -196,7 +216,7 @@ function storeBlock(timestamp: number, block: bigint): void {
  */
 const blockAtTimeCache = new Map<number, Promise<bigint | undefined>>();
 
-function blockAtTime(timestamp: number): Promise<bigint | undefined> {
+export function blockAtTime(timestamp: number): Promise<bigint | undefined> {
   const stored = readStoredBlock(timestamp);
   if (stored !== undefined) return Promise.resolve(stored);
 
@@ -272,7 +292,8 @@ async function explorerLatestLogs(
 }
 
 async function rpcLogs(client: PublicClient, query: LogQuery, lookback?: bigint): Promise<RawLog[]> {
-  const latest = await client.getBlockNumber();
+  const head = await client.getBlockNumber();
+  const latest = query.toBlock !== undefined && query.toBlock < head ? query.toBlock : head;
   let from = query.fromBlock;
   if (lookback !== undefined && latest > lookback && latest - lookback > from) from = latest - lookback;
 
@@ -334,7 +355,7 @@ async function rpcLogs(client: PublicClient, query: LogQuery, lookback?: bigint)
   return logs;
 }
 
-async function fetchLogs(
+export async function fetchLogs(
   client: PublicClient | undefined,
   query: LogQuery,
   maxPages?: number,
@@ -352,7 +373,7 @@ async function fetchLogs(
   return rpcLogs(client, query);
 }
 
-function decodeMarketLog(log: RawLog): ActivityItem | null {
+export function decodeMarketLog(log: RawLog): ActivityItem | null {
   let decoded;
   try {
     decoded = decodeEventLog({ abi: AriwaMarketplaceABI, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
@@ -446,6 +467,150 @@ export interface ActivityFilter {
   account?: Address;
 }
 
+function decodeActivity(logs: RawLog[], filter: ActivityFilter): ActivityItem[] {
+  const account = filter.account?.toLowerCase();
+  return logs
+    .map(decodeMarketLog)
+    .filter((item): item is ActivityItem => item !== null)
+    .filter(
+      (item) =>
+        !account ||
+        item.from?.toLowerCase() === account ||
+        item.to?.toLowerCase() === account,
+    );
+}
+
+/** Cached head block; concurrent scans share one lookup. */
+let headCache: { block: bigint; at: number } | null = null;
+let headInflight: Promise<bigint> | null = null;
+
+/** The chain head, from the explorer (falling back to the RPC client). */
+function explorerHeadBlock(client: PublicClient | undefined): Promise<bigint> {
+  if (headCache && Date.now() - headCache.at < HEAD_CACHE_MS) {
+    return Promise.resolve(headCache.block);
+  }
+  if (!headInflight) {
+    headInflight = (async () => {
+      try {
+        const response = await fetch(`${EXPLORER_URL}/api?module=block&action=eth_block_number`, {
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (response.ok) {
+          const body = (await response.json()) as { result?: string | number };
+          if (body.result !== undefined && body.result !== null) return BigInt(body.result);
+        }
+      } catch {
+        // Fall through to the RPC client below.
+      }
+      if (client) return client.getBlockNumber();
+      throw new Error("Explorer head block unavailable");
+    })()
+      .then((block) => {
+        headCache = { block, at: Date.now() };
+        return block;
+      })
+      .finally(() => {
+        headInflight = null;
+      });
+  }
+  return headInflight;
+}
+
+/**
+ * Marketplace activity from the explorer, newest first.
+ *
+ * The v1 getLogs endpoint can only return the oldest 1,000 matches of a range,
+ * so scanning forward from the deploy block loses every recent event once a
+ * collection has more than a few thousand logs. Busy collections instead walk
+ * block windows backwards from the head (shrinking a window at the 1,000-log
+ * cap, growing it when sparse) until the table has enough rows. Quiet
+ * collections fit their whole history in one full-range request, so that call
+ * runs alongside the first recent window and usually finishes first.
+ */
+async function fetchExplorerActivity(
+  client: PublicClient | undefined,
+  query: LogQuery,
+  filter: ActivityFilter,
+): Promise<ActivityItem[]> {
+  const floor = query.fromBlock;
+  const finish = (logs: RawLog[]) =>
+    decodeActivity(logs, filter).sort(sortNewest).slice(0, MARKET_ACTIVITY_LIMIT);
+
+  // Per-item histories almost always fit in one oldest-first page; ask for the
+  // whole range once instead of walking backward in many windows.
+  if (filter.tokenId !== undefined) {
+    const all = await explorerLogsPage({ ...query, fromBlock: floor }, floor);
+    if (all.logs.length < EXPLORER_LOG_LIMIT) return finish(all.logs);
+  }
+
+  // A collection with fewer than 1,000 lifetime events returns them all in one
+  // full-range call. Start it next to the recent window so quiet collections
+  // do not have to double their way back to the deploy block.
+  const wholeCollection = Boolean(
+    filter.collection && filter.tokenId === undefined && !filter.account,
+  );
+  const controller = wholeCollection ? new AbortController() : null;
+  const allPromise = controller
+    ? explorerLogsPage(
+        { ...query, fromBlock: floor, toBlock: undefined },
+        floor,
+        controller.signal,
+      ).catch(() => null)
+    : null;
+
+  let cursor = query.toBlock ?? (await explorerHeadBlock(client));
+  let span = ACTIVITY_INITIAL_SPAN;
+  let requests = 0;
+  const items: ActivityItem[] = [];
+
+  try {
+    while (
+      cursor >= floor &&
+      items.length < MARKET_ACTIVITY_LIMIT &&
+      requests < ACTIVITY_MAX_REQUESTS
+    ) {
+      const from = cursor - span + 1n > floor ? cursor - span + 1n : floor;
+      const { logs: pageLogs } = await explorerLogsPage(
+        { ...query, fromBlock: from, toBlock: cursor },
+        from,
+      );
+      requests++;
+
+      // A full page may be truncated; narrow towards the newest end and retry.
+      if (pageLogs.length >= EXPLORER_LOG_LIMIT && from < cursor) {
+        controller?.abort();
+        span = (cursor - from + 1n) / 2n;
+        if (span < 1n) span = 1n;
+        continue;
+      }
+
+      items.push(...decodeActivity(pageLogs, filter));
+
+      // The recent window already has enough rows.
+      if (items.length >= MARKET_ACTIVITY_LIMIT) break;
+
+      // Too few rows here: a complete (<1,000-log) full-range answer, if one
+      // is in flight, has everything in one shot.
+      if (allPromise && requests === 1) {
+        const all = await allPromise;
+        if (all && all.logs.length < EXPLORER_LOG_LIMIT) return finish(all.logs);
+        controller?.abort();
+      }
+
+      cursor = from - 1n;
+      if (pageLogs.length === 0 || pageLogs.length < 100) span *= 2n;
+      else if (pageLogs.length > 600) {
+        span = span / 2n;
+        if (span < 1n) span = 1n;
+      }
+    }
+  } finally {
+    controller?.abort();
+  }
+
+  return items.sort(sortNewest).slice(0, MARKET_ACTIVITY_LIMIT);
+}
+
 /** Marketplace events, newest first. */
 export async function fetchMarketActivity(
   client: PublicClient | undefined,
@@ -457,20 +622,26 @@ export async function fetchMarketActivity(
     topics.push(addressTopic(filter.collection));
     if (filter.tokenId !== undefined) topics.push(uintTopic(filter.tokenId));
   }
-  const logs = await fetchLogs(client, {
+  const query: LogQuery = {
     address: MARKETPLACE_ADDRESS,
     topics: topics.length > 1 ? topics : [],
     fromBlock: MARKETPLACE_DEPLOY_BLOCK,
-  });
+  };
 
-  let items = logs.map(decodeMarketLog).filter((item): item is ActivityItem => item !== null);
-  if (filter.account) {
-    const account = filter.account.toLowerCase();
-    items = items.filter(
-      (item) => item.from?.toLowerCase() === account || item.to?.toLowerCase() === account,
-    );
+  if (MARKETPLACE_INDEXER === "blockscout") {
+    try {
+      return await fetchExplorerActivity(client, query, filter);
+    } catch (error) {
+      if (!client) throw error;
+      console.warn("[marketplace] explorer activity failed, falling back to RPC", error);
+      const logs = await rpcLogs(client, query, RPC_FALLBACK_LOOKBACK);
+      return decodeActivity(logs, filter).sort(sortNewest).slice(0, MARKET_ACTIVITY_LIMIT);
+    }
   }
-  return items.sort(sortNewest);
+
+  if (!client) return [];
+  const logs = await rpcLogs(client, query);
+  return decodeActivity(logs, filter).sort(sortNewest).slice(0, MARKET_ACTIVITY_LIMIT);
 }
 
 /**
@@ -536,31 +707,54 @@ async function fetchMarketSalesOnce(
     .sort(sortNewest);
 }
 
+const feedInflight = new Map<number, Promise<ActivityItem[]>>();
+const feedRecent = new Map<number, { at: number; items: ActivityItem[] }>();
+
 /**
  * The newest sales and listings for the home "Latest activity" feed. The
  * explorer's newest-first API means it stops at the first page that has
- * `feedSize` of them, normally the very first.
+ * `feedSize` of them, normally the very first. Concurrent calls share one
+ * scan, and a finished scan is reused briefly so the module warm-up and the
+ * query hook do not fetch the same page twice.
  */
-export async function fetchActivityFeed(
+export function fetchActivityFeed(
   client: PublicClient | undefined,
   feedSize: number,
 ): Promise<ActivityItem[]> {
-  if (!MARKETPLACE_ADDRESS) return [];
+  if (!MARKETPLACE_ADDRESS) return Promise.resolve([]);
+  const recent = feedRecent.get(feedSize);
+  if (recent && Date.now() - recent.at < FEED_REUSE_MS) return Promise.resolve(recent.items);
 
+  let pending = feedInflight.get(feedSize);
+  if (!pending) {
+    pending = fetchActivityFeedOnce(client, feedSize)
+      .then((items) => {
+        feedRecent.set(feedSize, { at: Date.now(), items });
+        return items;
+      })
+      .finally(() => feedInflight.delete(feedSize));
+    feedInflight.set(feedSize, pending);
+  }
+  return pending;
+}
+
+async function fetchActivityFeedOnce(
+  client: PublicClient | undefined,
+  feedSize: number,
+): Promise<ActivityItem[]> {
   if (MARKETPLACE_INDEXER === "blockscout") {
     try {
       const items: ActivityItem[] = [];
-      let feedItems = 0;
       let page: URLSearchParams | null = null;
-      for (let i = 0; i < MAX_FEED_PAGES && feedItems < feedSize; i++) {
-        const { logs, next } = await explorerLatestLogs(MARKETPLACE_ADDRESS, page ?? undefined);
+      for (let i = 0; i < MAX_FEED_PAGES && items.length < feedSize; i++) {
+        const { logs, next } = await explorerLatestLogs(MARKETPLACE_ADDRESS!, page ?? undefined);
         for (const log of logs) {
           const item = decodeMarketLog(log);
-          if (!item) continue;
+          if (!item || !isFeedItem(item)) continue;
           items.push(item);
-          if (isFeedItem(item)) feedItems++;
+          if (items.length >= feedSize) break;
         }
-        if (!next) break;
+        if (items.length >= feedSize || !next) break;
         page = next;
       }
       return items.sort(sortNewest);

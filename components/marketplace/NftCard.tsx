@@ -12,6 +12,7 @@ import { useMarketSyncing } from "@/lib/marketplace/hooks/flow";
 import { thumbnailFor, useTokenMeta } from "@/lib/marketplace/hooks/tokens";
 import type { CollectionManifest } from "@/lib/marketplace/manifest";
 import type { CurrencyInfo, MarketCollection, MarketListing, TokenMeta } from "@/lib/marketplace/types";
+import { PointsReward } from "./PointsReward";
 import { NftImage, PriceTag } from "./ui";
 
 export function itemHref(collection: MarketCollection, tokenId: bigint) {
@@ -148,6 +149,15 @@ function NftCardInner({
           )}
           {ownListing && <span className="pill !px-2 !py-0.5 !text-[8px]">Yours</span>}
         </div>
+        {!compact && (
+          <div className="mt-1.5 empty:hidden">
+            {owned ? (
+              <PointsReward collection={collection} activity="listing" variant="mini" />
+            ) : listing ? (
+              <PointsReward collection={collection} activity="sale" variant="mini" />
+            ) : null}
+          </div>
+        )}
       </div>
 
       {/* Hover actions */}

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
+import { PointsReward } from "@/components/marketplace/PointsReward";
 import { formatCount, type MintValues } from "./launchpad-format";
 
 export type MintAction = {
@@ -54,6 +55,10 @@ export function LaunchpadMintActions({
         {action.icon}
         {action.label}
       </button>
+
+      <div className="mt-3 flex justify-center empty:hidden">
+        <PointsReward scope="ariwa" activity="mint" variant="pill" />
+      </div>
 
       <div className="mt-4 rounded-2xl border border-ink/[0.08] bg-cream-2/40 p-3">
         <div className="flex items-center justify-between font-mono text-[9.5px]">

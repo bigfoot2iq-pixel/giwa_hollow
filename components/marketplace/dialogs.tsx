@@ -40,6 +40,7 @@ import {
 import type { CurrencyInfo, MarketCollection, MarketListing, MarketOffer } from "@/lib/marketplace/types";
 import { useCart } from "@/lib/marketplace/cart";
 import { useCollectionManifest, useTokenMeta } from "@/lib/marketplace/hooks/tokens";
+import { PointsReward, PointsRewardForItems } from "./PointsReward";
 import {
   CurrencyToggle,
   DurationSelect,
@@ -345,6 +346,8 @@ export function ListDialog({
             ))}
           </div>
 
+          <PointsRewardForItems items={items} activity="listing" variant="block" />
+
           <div>
             <FieldLabel>Get paid in</FieldLabel>
             <CurrencyToggle currencies={accepted} value={currencyAddress} onChange={setCurrencyAddress} disabled={flow.running} />
@@ -588,6 +591,12 @@ export function OfferDialog({
               A collection offer can be accepted by any holder of {collection.meta.name}, once per item, up to the quantity you choose.
             </p>
           )}
+
+          <PointsReward
+            collection={collection}
+            activity={isCollection ? "collection_offer" : "offer"}
+            variant="block"
+          />
 
           <div className="grid grid-cols-2 gap-2 text-[11.5px]">
             <div className="rounded-2xl border border-ink/[0.07] bg-cream/50 px-3.5 py-2.5">
@@ -838,6 +847,12 @@ export function CheckoutDialog({
             </p>
           )}
 
+          <PointsRewardForItems
+            items={lines.map((line) => line.item)}
+            activity="sale"
+            variant="block"
+          />
+
           <dl className="space-y-2 rounded-2xl border border-ink/[0.07] bg-cream/50 px-4 py-3.5 text-[12px]">
             {[...totals.entries()].map(([key, amount]) => (
               <div key={key} className="flex justify-between gap-4">
@@ -920,6 +935,7 @@ export function AcceptOfferDialog({
             From <span className="font-mono text-ink">{shortAddress(offer.bidder)}</span>
           </p>
           <FeeBreakdown price={offer.price} currency={currency} feeBps={feeBps} royaltyBps={item.collection.royaltyBps} />
+          <PointsReward collection={item.collection} activity="sell" variant="block" />
           {(flow.running || flow.error) && <StepList steps={steps} statuses={flow.statuses} />}
           <FormError message={flow.error} />
         </div>
@@ -996,6 +1012,7 @@ export function TransferDialog({
       ) : (
         <div className="space-y-4">
           <ItemRow item={item} />
+          <PointsReward collection={item.collection} activity="transfer" variant="block" />
           <div>
             <FieldLabel htmlFor="transfer-to">Recipient address</FieldLabel>
             <input

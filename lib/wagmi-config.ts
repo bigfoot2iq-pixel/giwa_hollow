@@ -33,7 +33,11 @@ if (
 
 const transports = {
   [giwaSepolia.id]: fallback([
-    http(primaryRpc),
+    // Batch calls made in the same tick into one JSON-RPC request: a page
+    // paints after one round trip for listings, offers, stats and balances
+    // instead of a dozen. The fallback stays unbatched because Pocket answers
+    // a single-call batch with an object instead of an array.
+    http(primaryRpc, { batch: true }),
     ...(fallbackRpc !== primaryRpc ? [http(fallbackRpc)] : []),
   ]),
 };

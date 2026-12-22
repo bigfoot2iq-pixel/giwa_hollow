@@ -12,6 +12,7 @@ const PRODUCT = [
   { label: "Create", href: "/create" },
   { label: "Faucet", href: "/faucet" },
   { label: "Leaderboard", href: "/leaderboard" },
+  { label: "Points", href: "/points" },
 ];
 
 const NETWORK = [

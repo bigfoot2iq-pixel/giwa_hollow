@@ -135,10 +135,14 @@ export function collectionListingsQuery(
   client: PublicClient | undefined,
   collection: Address | undefined,
   placeholder?: MarketListing[],
+  options?: { enabled?: boolean },
 ) {
   return queryOptions({
     queryKey: ["market", "listings", "collection", collection?.toLowerCase()],
-    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
+    enabled:
+      (options?.enabled ?? true) &&
+      IS_MARKETPLACE_CONFIGURED &&
+      Boolean(client && collection),
     refetchInterval: ORDER_REFRESH_MS,
     staleTime: 10_000,
     placeholderData: placeholder,
@@ -156,12 +160,15 @@ export function collectionListingsQuery(
 }
 
 /** All open listings of a collection, keyed by token id. */
-export function useCollectionListings(collection: Address | undefined) {
+export function useCollectionListings(
+  collection: Address | undefined,
+  options?: { enabled?: boolean },
+) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
   const cached = useCachedValue<ListingsCache>(LISTINGS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
   const query = useQuery(
-    collectionListingsQuery(client, collection, cachedListings(cached?.data, collection)),
+    collectionListingsQuery(client, collection, cachedListings(cached?.data, collection), options),
   );
 
   return useMemo(() => {
@@ -181,12 +188,19 @@ export function useCollectionListings(collection: Address | undefined) {
 }
 
 /** A seller's listings (including stale ones, flagged by `valid`). */
-export function useSellerListings(seller: Address | undefined) {
+export function useSellerListings(
+  seller: Address | undefined,
+  options?: { enabled?: boolean },
+) {
   const client = usePublicClient();
   return useQuery({
     queryKey: ["market", "listings", "seller", seller?.toLowerCase()],
-    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && seller),
+    enabled:
+      (options?.enabled ?? true) &&
+      IS_MARKETPLACE_CONFIGURED &&
+      Boolean(client && seller),
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     queryFn: () => readAllPages(client!, "getSellerListings", seller!, toListing as never) as Promise<MarketListing[]>,
   });
 }
@@ -198,6 +212,7 @@ export function useTokenListing(collection: Address | undefined, tokenId: bigint
     queryKey: ["market", "listings", "token", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     queryFn: async () => {
       const id = (await client!.readContract({
         address: MARKET,
@@ -226,6 +241,7 @@ export function collectionOffersQuery(
     queryKey: ["market", "offers", "collection", collection?.toLowerCase()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     placeholderData: placeholder,
     queryFn: async () => {
       const all = (await readAllPages(
@@ -307,6 +323,7 @@ export function useTokenOffers(collection: Address | undefined, tokenId: bigint 
     queryKey: ["market", "offers", "token", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     queryFn: async () => {
       const [ids, rows, valid] = (await client!.readContract({
         address: MARKET,
@@ -324,12 +341,19 @@ export function useTokenOffers(collection: Address | undefined, tokenId: bigint 
 }
 
 /** Offers an account has made (open ones, including expired-but-unrefunded). */
-export function useBidderOffers(bidder: Address | undefined) {
+export function useBidderOffers(
+  bidder: Address | undefined,
+  options?: { enabled?: boolean },
+) {
   const client = usePublicClient();
   return useQuery({
     queryKey: ["market", "offers", "bidder", bidder?.toLowerCase()],
-    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && bidder),
+    enabled:
+      (options?.enabled ?? true) &&
+      IS_MARKETPLACE_CONFIGURED &&
+      Boolean(client && bidder),
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     queryFn: () => readAllPages(client!, "getBidderOffers", bidder!, toOffer as never) as Promise<MarketOffer[]>,
   });
 }
@@ -350,9 +374,14 @@ const TOKEN_OFFER_BATCH = 100;
  * useCollectionOffers' cache). The account's own offers are left out.
  * Best first.
  */
-export function useOffersReceived(account: Address | undefined, holdings: Holding[] | undefined) {
+export function useOffersReceived(
+  account: Address | undefined,
+  holdings: Holding[] | undefined,
+  options?: { enabled?: boolean },
+) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
+  const enabled = options?.enabled ?? true;
   const held = useMemo(() => {
     const map = new Map<string, MarketCollection>();
     (holdings ?? []).forEach((h) => map.set(h.collection.address.toLowerCase(), h.collection));
@@ -363,11 +392,14 @@ export function useOffersReceived(account: Address | undefined, holdings: Holdin
     [holdings],
   );
 
-  const collectionQueries = useQueries({ queries: held.map((c) => collectionOffersQuery(client, c.address)) });
+  const collectionQueries = useQueries({
+    queries: enabled ? held.map((c) => collectionOffersQuery(client, c.address)) : [],
+  });
   const tokenQuery = useQuery({
     queryKey: ["market", "offers", "held-tokens", tokenKey],
-    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && tokenKey),
+    enabled: enabled && IS_MARKETPLACE_CONFIGURED && Boolean(client && tokenKey),
     refetchInterval: ORDER_REFRESH_MS,
+    staleTime: 10_000,
     queryFn: async () => {
       const list = holdings!;
       const out: MarketOffer[] = [];
@@ -413,6 +445,10 @@ export function useOffersReceived(account: Address | undefined, holdings: Holdin
     rows,
     isLoading: tokenQuery.isLoading || collectionQueries.some((q) => q.isLoading),
     isError: tokenQuery.isError || collectionQueries.some((q) => q.isError),
+    fetched:
+      enabled &&
+      (tokenKey ? tokenQuery.isFetched : true) &&
+      collectionQueries.every((q) => q.isFetched),
   };
 }
 
@@ -432,6 +468,7 @@ export function usePendingProceeds(account: Address | undefined) {
     queryKey: ["market", "pending", account?.toLowerCase()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && account),
     refetchInterval: 60_000,
+    staleTime: 15_000,
     queryFn: async () =>
       (await client!.readContract({
         address: MARKET,

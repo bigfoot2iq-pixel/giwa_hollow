@@ -72,16 +72,23 @@ export function useMarketSales(lookbackSeconds: number | null) {
   });
 }
 
-/** The newest sales and listings for the home page's latest-activity feed. */
-export function useActivityFeed(feedSize: number) {
-  const client = usePublicClient();
-  return useQuery({
+/** Rows in the home "Latest activity" feed. */
+export const MARKET_FEED_SIZE = 10;
+
+export function activityFeedQueryOptions(client: PublicClient | undefined, feedSize: number) {
+  return queryOptions({
     queryKey: ["market", "activity", "feed", feedSize],
     enabled: IS_MARKETPLACE_CONFIGURED,
     refetchInterval: 30_000,
     staleTime: 15_000,
     queryFn: () => fetchActivityFeed(client, feedSize),
   });
+}
+
+/** The newest sales and listings for the home page's latest-activity feed. */
+export function useActivityFeed(feedSize: number) {
+  const client = usePublicClient();
+  return useQuery(activityFeedQueryOptions(client, feedSize));
 }
 
 /** Item history: marketplace events plus mints and transfers. */

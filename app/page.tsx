@@ -1,11 +1,7 @@
-import type { Metadata } from "next";
-import { LaunchpadMint } from "@/components/launchpad/LaunchpadMint";
-import { launchpadMetadata } from "@/lib/launchpad/metadata";
+import { redirect } from "next/navigation";
 
-// The launchpad is the default entry point. The full landing page lives at
-// "/home" and is reachable from the header.
-export const metadata: Metadata = launchpadMetadata;
-
+// The marketplace is the default entry point. The landing page lives at
+// "/home" and the launchpad at "/launchpad".
 export default function RootPage() {
-  return <LaunchpadMint />;
+  redirect("/marketplace");
 }

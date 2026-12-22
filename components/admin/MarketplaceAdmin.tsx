@@ -42,6 +42,7 @@ import type { MarketplaceRequestRow, RequestStatus } from "@/lib/marketplace/req
 import type { CollectionMetadata, MarketCollection } from "@/lib/marketplace/types";
 import { CollectionAvatar, FieldLabel, FormError, Modal, StepList } from "@/components/marketplace/ui";
 import { FeedbackCard } from "@/components/admin/MarketplaceFeedback";
+import { MarketplacePointsAdmin } from "@/components/admin/MarketplacePointsAdmin";
 
 export function MarketplaceAdmin() {
   const { address } = useAccount();
@@ -65,6 +66,7 @@ export function MarketplaceAdmin() {
         </div>
       )}
       <SettingsCard isOwner={isOwner} />
+      <MarketplacePointsAdmin />
       <CollectionsCard isOwner={isOwner} />
       <RequestsCard isOwner={isOwner} />
       <FeedbackCard />

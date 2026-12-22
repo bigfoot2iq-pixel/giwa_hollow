@@ -92,6 +92,7 @@ export function CollectionHeader({
   registry,
   ethPerAriwa,
   actions,
+  actionsNote,
   fallbackSupply,
   fallbackSupplyPartial,
 }: {
@@ -106,6 +107,8 @@ export function CollectionHeader({
   registry: Map<string, CurrencyInfo>;
   ethPerAriwa: bigint | undefined;
   actions?: React.ReactNode;
+  /** Reward hints shown under the collection actions. */
+  actionsNote?: React.ReactNode;
   /** Discovered token count, for contracts without totalSupply. */
   fallbackSupply?: number;
   /** More tokens are still being discovered: show the count with a "+". */
@@ -183,7 +186,16 @@ export function CollectionHeader({
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
         <div className="min-w-0" />
-        {actions && <div className="flex flex-wrap gap-2 lg:justify-end">{actions}</div>}
+        {actions && (
+          <div className="flex flex-col gap-2 lg:items-end">
+            <div className="flex flex-wrap gap-2 lg:justify-end">{actions}</div>
+            {actionsNote && (
+              <div className="flex flex-wrap gap-1.5 empty:hidden lg:justify-end">
+                {actionsNote}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="ui-container mt-6 grid grid-cols-2 gap-x-6 gap-y-5 rounded-[24px] px-5 py-5 sm:grid-cols-4 lg:grid-cols-7 sm:px-6">

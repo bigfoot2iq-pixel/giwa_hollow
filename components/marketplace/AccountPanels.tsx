@@ -19,6 +19,7 @@ import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks
 import type { MarketCollection, MarketListing, MarketOffer } from "@/lib/marketplace/types";
 import { AcceptOfferDialog, ListDialog, PickTile, toDialogItem, type DialogItem } from "./dialogs";
 import { NftCard, NftCardSkeleton, itemHref } from "./NftCard";
+import { PointsReward, PointsRewardForItems } from "./PointsReward";
 import { AddressLink, EmptyState, Modal, NftImage, PriceTag } from "./ui";
 
 export type Holding = { collection: MarketCollection; tokenId: bigint };
@@ -152,7 +153,12 @@ export function CollectedPanel({
           </button>
         )}
       </div>
-      {selecting && <p className="-mt-3 text-[12px] text-ink-mute">Pick items, then list them together in one transaction.</p>}
+      {selecting && (
+        <div className="-mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[12px] text-ink-mute">Pick items, then list them together in one transaction.</p>
+          <PointsRewardForItems items={owned} activity="listing" variant="pill" />
+        </div>
+      )}
 
       {groups.length === 0 ? (
         <EmptyState
@@ -666,15 +672,18 @@ function ReceivedOfferRow({
       <td className="px-4 py-3"><AddressLink address={offer.bidder} viewer={viewer} /></td>
       <td className="px-4 py-3 text-right">
         {isSelf && (
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => onAccept(isItemOffer ? toDialogItem(collection, tokenId, meta) : undefined)}
-            className="btn-ink h-8! px-3! text-[11px]!"
-          >
-            {syncing && <Loader2 className="mr-1.5 inline size-3 animate-spin" />}
-            Accept
-          </button>
+          <div className="flex flex-col items-end gap-1">
+            <PointsReward collection={collection} activity="sell" variant="line" />
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => onAccept(isItemOffer ? toDialogItem(collection, tokenId, meta) : undefined)}
+              className="btn-ink h-8! px-3! text-[11px]!"
+            >
+              {syncing && <Loader2 className="mr-1.5 inline size-3 animate-spin" />}
+              Accept
+            </button>
+          </div>
         )}
       </td>
     </tr>

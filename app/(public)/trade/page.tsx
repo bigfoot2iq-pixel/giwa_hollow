@@ -53,6 +53,7 @@ import {
 } from "@/lib/utils/amm";
 import { TradeChart } from "@/components/trade/TradeChart";
 import { TokenChip } from "@/components/trade/token-marks";
+import { PointsReward } from "@/components/marketplace/PointsReward";
 
 const EXPLORER_URL =
   giwaSepolia.blockExplorers?.default.url ?? "https://sepolia-explorer.giwa.io";
@@ -1060,6 +1061,14 @@ function TradeDesk() {
                   );
                 }}
               </ConnectButton.Custom>
+            </div>
+
+            <div className="mt-3 empty:hidden">
+              <PointsReward
+                scope="ariwa"
+                activity={mode === "buy" ? "token_buy" : "token_sell"}
+                variant="block"
+              />
             </div>
 
             <p className="mt-auto flex items-center justify-center gap-1.5 pt-3 text-[10.5px] text-ink-mute">

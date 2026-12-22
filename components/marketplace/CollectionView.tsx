@@ -51,6 +51,7 @@ import { ActivityTable } from "./ActivityTable";
 import { CollectionHeader } from "./CollectionHeader";
 import { AcceptOfferDialog, CheckoutDialog, ItemImage, OfferDialog, PickTile, toDialogItem, type DialogItem } from "./dialogs";
 import { NftCard, NftCardSkeleton } from "./NftCard";
+import { PointsReward } from "./PointsReward";
 import { AddressLink, EmptyState, Modal, Pagination, PriceTag, Tabs } from "./ui";
 import { YourItemsPanel } from "./YourItems";
 
@@ -110,11 +111,21 @@ function CollectionScreen({ collection, collections }: { collection: MarketColle
   const listings = useCollectionListings(collection.address);
   const offers = useCollectionOffers(collection.address);
   const stats = useCollectionStats(collection, accepted.map((c) => c.address));
-  // Same query the items grid uses (deduplicated): gives a count for
-  // contracts that have no totalSupply().
-  const tokenIds = useCollectionTokenIds(collection, manifest, manifestFailed);
-  const owned = useOwnedTokens(address, [collection]);
   const [tab, setTab] = useState<Tab>("items");
+  // Only scan every mint log for a supply fallback when the contract really
+  // has no totalSupply(), no manifest range and no configured supply.
+  const needsSupplyFallback =
+    stats.data !== undefined &&
+    stats.data.supply === undefined &&
+    manifest?.count === undefined &&
+    collection.meta.supply === undefined;
+  // Same query the items grid uses (deduplicated): gives a count for
+  // contracts that have no totalSupply(). Deferred until the "Your items" tab
+  // is opened so the first paint does not walk the wallet's holdings.
+  const tokenIds = useCollectionTokenIds(collection, manifest, manifestFailed, {
+    enabled: needsSupplyFallback,
+  });
+  const owned = useOwnedTokens(address, [collection], { enabled: tab === "mine" });
   const [offerOpen, setOfferOpen] = useState(false);
   const [sweepOpen, setSweepOpen] = useState(false);
 
@@ -157,6 +168,12 @@ function CollectionScreen({ collection, collections }: { collection: MarketColle
               <Sparkles className="size-4" />
               Sweep floor
             </button>
+          </>
+        }
+        actionsNote={
+          <>
+            <PointsReward collection={collection} activity="collection_offer" variant="pill" />
+            <PointsReward collection={collection} activity="sale" variant="pill" />
           </>
         }
       />
@@ -264,7 +281,6 @@ function ItemsPanel({
   registry: ReturnType<typeof useCurrencies>["registry"];
   viewer?: Address;
 }) {
-  const tokenIds = useCollectionTokenIds(collection, manifest, manifestFailed);
   const { accepted } = useCurrencies();
   const [status, setStatus] = useState<"all" | "listed">("listed");
   const [statusTouched, setStatusTouched] = useState(false);
@@ -289,6 +305,12 @@ function ItemsPanel({
     : listings.length > 0 || listingsLoading
       ? "listed"
       : "all";
+
+  // The Buy now grid is built entirely from listings; only walk the mint log
+  // / tokenByIndex path when the visitor asks for all items.
+  const tokenIds = useCollectionTokenIds(collection, manifest, manifestFailed, {
+    enabled: effectiveStatus === "all",
+  });
 
   const priceUnit = currency === "any" ? currencyOf(registry, NATIVE_CURRENCY) : currencyOf(registry, currency);
   const min = minInput ? parseAmountInput(minInput, priceUnit.decimals) : null;
@@ -874,6 +896,7 @@ function SweepDialog({
             <ItemImage key={listing.id.toString()} item={item} className="size-12 shrink-0 rounded-xl border-2 border-paper" />
           ))}
         </div>
+        <PointsReward collection={collection} activity="sale" variant="block" />
         <dl className="space-y-2 rounded-2xl border border-ink/[0.07] bg-cream/50 px-4 py-3.5 text-[12px]">
           {[...totals.entries()].map(([currency, amount]) => (
             <div key={currency} className="flex justify-between">
@@ -922,7 +945,12 @@ function CollectionOffersPanel({
         icon={<Layers className="size-5" />}
         title="No collection offers yet"
         body={`Offer on any ${collection.meta.name}. Holders can accept it instantly and your funds stay in escrow until then.`}
-        action={<button type="button" onClick={onMakeOffer} className="btn-ink h-11! px-5! text-[12px]!">Make collection offer</button>}
+        action={
+          <div className="flex flex-col items-center gap-2">
+            <button type="button" onClick={onMakeOffer} className="btn-ink h-11! px-5! text-[12px]!">Make collection offer</button>
+            <PointsReward collection={collection} activity="collection_offer" variant="line" />
+          </div>
+        }
       />
     );
   }
@@ -965,9 +993,12 @@ function CollectionOffersPanel({
                         {(flow.running || flow.refreshing || syncing) ? <Loader2 className="size-3.5 animate-spin" /> : "Cancel"}
                       </button>
                     ) : ownedItems.length > 0 ? (
-                      <button type="button" disabled={syncing} onClick={() => setAccepting(offer)} className="btn-ink h-8! px-3! text-[11px]!">
-                        {syncing ? <Loader2 className="size-3.5 animate-spin" /> : "Accept"}
-                      </button>
+                      <div className="flex flex-col items-end gap-1">
+                        <PointsReward collection={collection} activity="sell" variant="line" />
+                        <button type="button" disabled={syncing} onClick={() => setAccepting(offer)} className="btn-ink h-8! px-3! text-[11px]!">
+                          {syncing ? <Loader2 className="size-3.5 animate-spin" /> : "Accept"}
+                        </button>
+                      </div>
                     ) : null}
                   </td>
                 </tr>

@@ -6,7 +6,7 @@ import { giwaSepolia } from "@/lib/contracts/config";
 import { wagmiConfig } from "@/lib/wagmi-config";
 import { IS_MARKETPLACE_CONFIGURED } from "./config";
 import { marketCollectionsQueryOptions } from "./hooks/collections";
-import { marketSalesQueryOptions } from "./hooks/activity";
+import { MARKET_FEED_SIZE, activityFeedQueryOptions, marketSalesQueryOptions } from "./hooks/activity";
 import { collectionListingsQuery, collectionOffersQuery } from "./hooks/orders";
 import { salesLookback } from "./rankings";
 import type { MarketCollection } from "./types";
@@ -33,6 +33,7 @@ export function prefetchMarketplace(queryClient: QueryClient): void {
   const client = getPublicClient(wagmiConfig, { chainId: giwaSepolia.id });
   if (!client) return;
   void queryClient.prefetchQuery(marketSalesQueryOptions(client, salesLookback("24h")));
+  void queryClient.prefetchQuery(activityFeedQueryOptions(client, MARKET_FEED_SIZE));
   // The floor / top offer / listed columns need every open order of every
   // collection. Start them as soon as the registry answers, so the table is
   // already warm by the time the click lands.

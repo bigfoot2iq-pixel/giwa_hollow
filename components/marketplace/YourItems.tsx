@@ -16,6 +16,7 @@ import { currencyOf, useCurrencies } from "@/lib/marketplace/hooks/collections";
 import { useBidderOffers, useOffersReceived, useSellerListings } from "@/lib/marketplace/hooks/orders";
 import type { MarketCollection, MarketListing } from "@/lib/marketplace/types";
 import { CollectedPanel, ListingsPanel, OffersMadePanel, OffersReceivedPanel, type Holding } from "./AccountPanels";
+import { PointsReward } from "./PointsReward";
 import { EmptyState, PriceTag, Segmented } from "./ui";
 
 type View = "items" | "listings" | "received" | "made";
@@ -131,14 +132,17 @@ function YourItemsScreen({
               title={`No ${collection.meta.name} in this wallet`}
               body="Buy one from the listings, or make a collection offer that any holder can accept."
               action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <button type="button" onClick={onBrowse} className="btn-ink h-11! px-5! text-[12px]!">Browse items</button>
-                  {collection.enabled && (
-                    <button type="button" onClick={onMakeOffer} className="btn-soft h-11! px-5! text-[12px]!">
-                      <HandCoins className="size-4" />
-                      Make collection offer
-                    </button>
-                  )}
+                <div className="flex flex-col items-center gap-2">
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button type="button" onClick={onBrowse} className="btn-ink h-11! px-5! text-[12px]!">Browse items</button>
+                    {collection.enabled && (
+                      <button type="button" onClick={onMakeOffer} className="btn-soft h-11! px-5! text-[12px]!">
+                        <HandCoins className="size-4" />
+                        Make collection offer
+                      </button>
+                    )}
+                  </div>
+                  <PointsReward collection={collection} activity="collection_offer" variant="line" />
                 </div>
               }
             />
@@ -176,7 +180,10 @@ function YourItemsScreen({
           isSelf
           emptyAction={
             collection.enabled ? (
-              <button type="button" onClick={onMakeOffer} className="btn-ink h-11! px-5! text-[12px]!">Make collection offer</button>
+              <div className="flex flex-col items-center gap-2">
+                <button type="button" onClick={onMakeOffer} className="btn-ink h-11! px-5! text-[12px]!">Make collection offer</button>
+                <PointsReward collection={collection} activity="collection_offer" variant="line" />
+              </div>
             ) : undefined
           }
         />

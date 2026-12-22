@@ -211,6 +211,7 @@ export function useTokenOwner(collection: Address | undefined, tokenId: bigint |
     queryKey: ["market", "owner", collection?.toLowerCase(), tokenId?.toString()],
     enabled: Boolean(client && collection) && tokenId !== undefined,
     refetchInterval: 20_000,
+    staleTime: 10_000,
     queryFn: async () => {
       try {
         return (await client!.readContract({
@@ -401,12 +402,15 @@ export function useCollectionTokenIds(
   collection: MarketCollection | null | undefined,
   manifest: CollectionManifest | undefined,
   manifestFailed = false,
+  options: { enabled?: boolean } = {},
 ) {
   const client = usePublicClient();
   const query = useInfiniteQuery({
     queryKey: ["market", "token-ids", collection?.address.toLowerCase(), manifest?.count],
     enabled:
-      Boolean(client && collection) && (!collection?.meta.manifest || Boolean(manifest) || manifestFailed),
+      (options.enabled ?? true) &&
+      Boolean(client && collection) &&
+      (!collection?.meta.manifest || Boolean(manifest) || manifestFailed),
     initialPageParam: { kind: "initial" } as TokenIdCursor,
     staleTime: 5 * 60_000,
     queryFn: ({ pageParam }) => fetchTokenIdPage(client!, collection!, manifest, pageParam),
@@ -578,12 +582,16 @@ async function rpcOwned(
 }
 
 /** Tokens an account holds across the marketplace's collections. */
-export function useOwnedTokens(owner: Address | undefined, collections: MarketCollection[] | undefined) {
+export function useOwnedTokens(
+  owner: Address | undefined,
+  collections: MarketCollection[] | undefined,
+  options: { enabled?: boolean } = {},
+) {
   const client = usePublicClient();
   const key = (collections ?? []).map((c) => c.address.toLowerCase()).join(",");
   return useQuery({
     queryKey: ["market", "owned", owner?.toLowerCase(), key],
-    enabled: Boolean(client && owner && collections?.length),
+    enabled: (options.enabled ?? true) && Boolean(client && owner && collections?.length),
     refetchInterval: 30_000,
     staleTime: 10_000,
     queryFn: async (): Promise<{ collection: MarketCollection; tokenId: bigint }[]> => {
@@ -596,14 +604,15 @@ export function useOwnedTokens(owner: Address | undefined, collections: MarketCo
           console.warn("[marketplace] explorer holdings failed, using RPC", error);
         }
       }
+      const idsByCollection = byCollection
+        ? list.map((collection) => byCollection!.get(collection.address.toLowerCase()) ?? [])
+        : await Promise.all(list.map((collection) => rpcOwned(client!, owner!, collection)));
       const out: { collection: MarketCollection; tokenId: bigint }[] = [];
-      for (const collection of list) {
-        const ids =
-          byCollection?.get(collection.address.toLowerCase()) ??
-          (byCollection ? [] : await rpcOwned(client!, owner!, collection));
+      list.forEach((collection, index) => {
+        const ids = idsByCollection[index];
         ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
         for (const tokenId of ids) out.push({ collection, tokenId });
-      }
+      });
       return out;
     },
   });
@@ -616,7 +625,7 @@ export interface CollectionStats {
   owners?: number;
 }
 
-function collectionStatsQuery(
+export function collectionStatsQuery(
   client: PublicClient | undefined,
   collection: MarketCollection | null | undefined,
   currencies: Address[],
@@ -626,45 +635,49 @@ function collectionStatsQuery(
     queryKey: ["market", "stats", collection?.address.toLowerCase(), currencies.join(",")],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && currencies.length > 0,
     refetchInterval: 30_000,
+    staleTime: 15_000,
     placeholderData: placeholder ? hydrateStats(placeholder) : undefined,
     queryFn: async (): Promise<CollectionStats> => {
       const c = collection!;
-      const results = await client!.multicall({
-        allowFailure: true,
-        // Mixed ABIs in one batch; results are narrowed by position below.
-        contracts: [
-          { address: MARKET, abi: AriwaMarketplaceABI, functionName: "salesCount", args: [c.address] },
-          { address: c.address, abi: ERC721_ABI, functionName: "totalSupply" },
-          ...currencies.map((currency) => ({
-            address: MARKET,
-            abi: AriwaMarketplaceABI,
-            functionName: "volume" as const,
-            args: [c.address, currency] as const,
-          })),
-        ] as never,
-      }) as { status: "success" | "failure"; result?: unknown }[];
+      const explorerDetails = async (): Promise<{ owners?: number; supply?: number }> => {
+        if (MARKETPLACE_INDEXER !== "blockscout") return {};
+        try {
+          const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${c.address}`, {
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (!response.ok) return {};
+          const body = (await response.json()) as { holders_count?: string; total_supply?: string };
+          return {
+            owners: body.holders_count ? Number(body.holders_count) : undefined,
+            supply: body.total_supply ? Number(body.total_supply) : undefined,
+          };
+        } catch {
+          return {};
+        }
+      };
+
+      const [results, explorer] = await Promise.all([
+        client!.multicall({
+          allowFailure: true,
+          // Mixed ABIs in one batch; results are narrowed by position below.
+          contracts: [
+            { address: MARKET, abi: AriwaMarketplaceABI, functionName: "salesCount", args: [c.address] },
+            { address: c.address, abi: ERC721_ABI, functionName: "totalSupply" },
+            ...currencies.map((currency) => ({
+              address: MARKET,
+              abi: AriwaMarketplaceABI,
+              functionName: "volume" as const,
+              args: [c.address, currency] as const,
+            })),
+          ] as never,
+        }) as Promise<{ status: "success" | "failure"; result?: unknown }[]>,
+        explorerDetails(),
+      ]);
       const volumeByCurrency = new Map<string, bigint>();
       currencies.forEach((currency, i) => {
         const r = results[2 + i];
         volumeByCurrency.set(currency.toLowerCase(), r.status === "success" ? (r.result as bigint) : 0n);
       });
-
-      let owners: number | undefined;
-      let explorerSupply: number | undefined;
-      if (MARKETPLACE_INDEXER === "blockscout") {
-        try {
-          const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${c.address}`, {
-            signal: AbortSignal.timeout(8_000),
-          });
-          if (response.ok) {
-            const body = (await response.json()) as { holders_count?: string; total_supply?: string };
-            owners = body.holders_count ? Number(body.holders_count) : undefined;
-            explorerSupply = body.total_supply ? Number(body.total_supply) : undefined;
-          }
-        } catch {
-          owners = undefined;
-        }
-      }
 
       const stats: CollectionStats = {
         sales: results[0].status === "success" ? Number(results[0].result as bigint) : 0,
@@ -672,8 +685,8 @@ function collectionStatsQuery(
         supply:
           results[1].status === "success"
             ? Number(results[1].result as bigint)
-            : explorerSupply ?? c.meta.supply,
-        owners,
+            : explorer.supply ?? c.meta.supply,
+        owners: explorer.owners,
       };
       storeStats(c.address, stats);
       return stats;

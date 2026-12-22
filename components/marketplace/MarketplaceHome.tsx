@@ -42,12 +42,13 @@ import {
   useCollectionsStats,
   useTokenMeta,
 } from "@/lib/marketplace/hooks/tokens";
-import { useActivityFeed, useMarketSales } from "@/lib/marketplace/hooks/activity";
-import { fetchMarketSales } from "@/lib/marketplace/activity";
+import { MARKET_FEED_SIZE, useActivityFeed, useMarketSales } from "@/lib/marketplace/hooks/activity";
+import { fetchActivityFeed, fetchMarketSales } from "@/lib/marketplace/activity";
 import { comparePinned, salesLookback } from "@/lib/marketplace/rankings";
 import type { ActivityItem, MarketCollection } from "@/lib/marketplace/types";
 import { CollectionBanner } from "./CollectionHeader";
 import { NftCard, NftCardSkeleton } from "./NftCard";
+import { MarketplacePointsPanel } from "./PointsPanel";
 import { CollectionAvatar, EmptyState, NftImage, PriceTag, Skeleton, VerifiedBadge } from "./ui";
 
 export function MarketplaceHome() {
@@ -112,6 +113,8 @@ export function MarketplaceHome() {
           <EmptyState title={isError ? "GIWA did not answer" : "No collections yet"} body="Collections appear here once they are launched." />
         )}
       </section>
+
+      <MarketplacePointsPanel />
 
       <section>
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -236,15 +239,14 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** Same lookback tier as the collections page's 24h view, so both share one cached query. */
 const DAY_SALES_LOOKBACK = salesLookback("24h");
 const HOME_TOP_COLLECTIONS = 10;
-/** Rows in the home "Latest activity" feed. */
-const HOME_FEED_SIZE = 10;
 
-// Start the 24h sale scan as soon as this route's chunk is parsed, so the
-// explorer's block lookup overlaps hydration instead of starting after it. The
-// table's hook joins this same request (see fetchMarketSales' in-flight map).
+// Start the 24h sale scan and latest-activity feed as soon as this route's
+// chunk is parsed, so the explorer requests overlap hydration instead of
+// starting after it. The table and feed hooks join these same requests.
 // Explorer-only: on a local RPC chain there is nothing to warm without a client.
 if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && MARKETPLACE_INDEXER === "blockscout") {
   void fetchMarketSales(undefined, DAY_SALES_LOOKBACK).catch(() => undefined);
+  void fetchActivityFeed(undefined, MARKET_FEED_SIZE).catch(() => undefined);
 }
 
 /** ETH value of a collection's sales in the last 24 hours; null when an ARIWA sale has no rate to convert it. */
@@ -521,9 +523,9 @@ function FreshListings({ collection }: { collection: MarketCollection }) {
 
 function RecentSales({ collections }: { collections: MarketCollection[] }) {
   const { registry } = useCurrencies();
-  const activity = useActivityFeed(HOME_FEED_SIZE);
+  const activity = useActivityFeed(MARKET_FEED_SIZE);
   const byAddress = useMemo(() => new Map(collections.map((c) => [c.address.toLowerCase(), c])), [collections]);
-  const items = (activity.data ?? []).filter((a) => a.kind === "sale" || a.kind === "listing").slice(0, HOME_FEED_SIZE);
+  const items = (activity.data ?? []).filter((a) => a.kind === "sale" || a.kind === "listing").slice(0, MARKET_FEED_SIZE);
 
   return (
     <div className="ui-container flex h-full min-h-[420px] flex-col rounded-[30px] p-6 sm:p-7">
