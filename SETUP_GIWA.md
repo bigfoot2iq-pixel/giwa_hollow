@@ -21,16 +21,17 @@ npm install
 
 ## 2. Environment
 Copy `.env.example` → `.env.local` and fill in:
-- **Supabase**: create a project at supabase.com → copy URL + anon key + service-role key.
 - **WalletConnect**: project id from https://cloud.reown.com.
 - **Admin/Watchdog**: your wallet address (creates platform raffles, ends raffles, owns contracts).
 - **DEPLOYER_PRIVATE_KEY**: a funded GIWA Sepolia key for deploying contracts.
 - Contract addresses are filled **after** step 4.
 
-## 3. Database (Supabase)
-Run every file in `supabase/migrations/` (in filename order) via the Supabase SQL editor.
-Tables/functions are prefixed `litvm_raffle_*` (internal names, kept as-is). Storage bucket
-`litvm-raffle-avatars` is used for game profile avatars — create it (public) if you want avatars.
+## 3. Database (Cloudflare D1)
+Create it with `npx wrangler d1 create ariwa`, put the id in `wrangler.jsonc`, then run
+`npm run db:migrate` (production) and `npm run db:migrate:local` (for `npm run dev`). Add yourself
+as an admin by inserting your lower-case wallet into `litvm_raffle_admin`.
+Tables/functions are prefixed `litvm_raffle_*` (internal names, kept as-is). Profile avatars go to
+the `ariwa-media` R2 bucket.
 
 ## 4. Deploy contracts (GIWA Sepolia)
 ```bash

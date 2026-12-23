@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import {
   MARKETPLACE_POINTS_MIGRATION,
@@ -38,10 +38,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     let config: PointsConfig;
     try {
-      config = await loadPointsConfig(supabase);
+      config = await loadPointsConfig(db);
     } catch (error) {
       if (isMissingTableError(error as { code?: string; message?: string })) {
         return NextResponse.json(setupPayload, { headers: NO_STORE });
@@ -58,8 +58,8 @@ export async function GET(request: NextRequest) {
         : DEFAULT_EVENTS_LIMIT;
 
     const [recent, balanceResult] = await Promise.all([
-      loadRecentPointEvents(supabase, limit, offset).catch(() => ({ events: [], hasMore: false })),
-      supabase.from(POINT_BALANCES_VIEW).select("scope, points").limit(10_000),
+      loadRecentPointEvents(db, limit, offset).catch(() => ({ events: [], hasMore: false })),
+      db.from(POINT_BALANCES_VIEW).select("scope, points").limit(10_000),
     ]);
 
     let totals = { ariwa: 0, other: 0, total: 0 };

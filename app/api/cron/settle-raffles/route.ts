@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { processExpiredRaffles } from "@/lib/raffles/settle";
 import { reconcileOpenRaffles } from "@/lib/raffles/sync-entries";
 
@@ -31,14 +31,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Pull in wallets that joined by calling the contract directly. Doing it here
     // keeps the work off user-facing requests, which then only need the throttled
     // safety-net check. Never throws, so it can't block settlement.
-    const reconciled = await reconcileOpenRaffles(supabase);
+    const reconciled = await reconcileOpenRaffles(db);
 
-    const summary = await processExpiredRaffles(supabase);
+    const summary = await processExpiredRaffles(db);
 
     console.log("Cron settle-raffles run", {
       reconciled,

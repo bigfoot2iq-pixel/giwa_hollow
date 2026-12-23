@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAddress, isAddress } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
+import { MEDIA_URL } from "@/lib/marketplace/config";
+import { getMediaBucket } from "@/lib/media/bucket";
 import { findGameUser } from "@/lib/utils/gameUsersServer";
 import { verifyProfileSignature } from "@/lib/utils/profileAuth";
 import { CACHE } from "@/lib/utils/cache";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
 
-const AVATAR_BUCKET = "litvm-raffle-avatars";
+/** Folder in the public media bucket (R2). */
+const AVATAR_PREFIX = "avatars/";
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const MAX_USERNAME_LENGTH = 32;
 // SVG is deliberately excluded: avatars live in a public bucket, and an SVG
@@ -18,13 +21,11 @@ const ALLOWED_AVATAR_TYPES = new Set([
   "image/gif",
 ]);
 
-function avatarFileNameFromUrl(url: string): string | null {
+function avatarKeyFromUrl(url: string): string | null {
   try {
     const parsed = new URL(url);
-    const parts = parsed.pathname.split("/");
-    const bucketIndex = parts.indexOf(AVATAR_BUCKET);
-    if (bucketIndex === -1 || bucketIndex === parts.length - 1) return null;
-    return decodeURIComponent(parts.slice(bucketIndex + 1).join("/"));
+    const key = decodeURIComponent(parsed.pathname.slice(1));
+    return key.startsWith(AVATAR_PREFIX) && key.length > AVATAR_PREFIX.length ? key : null;
   } catch {
     return null;
   }
@@ -40,8 +41,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid wallet address" }, { status: 400 });
     }
 
-    const supabase = await createServiceClient();
-    const user = await findGameUser(supabase, wallet);
+    const db = await createServiceClient();
+    const user = await findGameUser(db, wallet);
 
     return NextResponse.json(
       { user },
@@ -103,13 +104,13 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Invalid or expired profile signature" }, { status: 401 });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Resolve or create the row. Creation only happens behind a valid
     // signature for this wallet, so it can no longer be spammed anonymously.
-    let user = await findGameUser(supabase, wallet);
+    let user = await findGameUser(db, wallet);
     if (!user) {
-      const { data: created, error: createError } = await supabase
+      const { data: created, error: createError } = await db
         .from("litvm_raffle_game_users")
         .insert({ wallet_address: getAddress(wallet), wallet_type: "evm" })
         .select()
@@ -117,7 +118,7 @@ export async function PATCH(request: NextRequest) {
 
       if (createError) {
         // A concurrent request may have created it first; re-read before failing.
-        user = await findGameUser(supabase, wallet);
+        user = await findGameUser(db, wallet);
         if (!user) {
           console.error("Error creating game user:", createError);
           return NextResponse.json({ error: "Failed to create profile" }, { status: 500 });
@@ -134,7 +135,7 @@ export async function PATCH(request: NextRequest) {
 
     // Image handling. `undefined` means "keep the current avatar".
     let imageUrl: string | null | undefined = undefined;
-    const oldFileName = user.image_url ? avatarFileNameFromUrl(user.image_url) : null;
+    const oldKey = user.image_url ? avatarKeyFromUrl(user.image_url) : null;
 
     if (image instanceof File && image.size > 0) {
       if (image.size > MAX_AVATAR_BYTES) {
@@ -149,34 +150,19 @@ export async function PATCH(request: NextRequest) {
 
       const extension =
         image.type === "image/png" ? "png" : image.type === "image/gif" ? "gif" : "jpg";
-      const fileName = `${user.wallet_address}_${Date.now()}.${extension}`;
+      const key = `${AVATAR_PREFIX}${user.wallet_address}_${Date.now()}.${extension}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from(AVATAR_BUCKET)
-        .upload(fileName, Buffer.from(await image.arrayBuffer()), {
-          contentType: image.type,
-          cacheControl: "3600",
-          upsert: true,
-        });
-
-      if (uploadError) {
-        console.error("Error uploading avatar:", uploadError);
-        return NextResponse.json({ error: "Failed to upload avatar" }, { status: 500 });
-      }
-
-      const { data: publicUrlData } = supabase.storage
-        .from(AVATAR_BUCKET)
-        .getPublicUrl(fileName);
-      imageUrl = publicUrlData.publicUrl;
-
-      if (oldFileName) {
-        await supabase.storage.from(AVATAR_BUCKET).remove([oldFileName]);
-      }
+      if (!MEDIA_URL) throw new Error("NEXT_PUBLIC_MEDIA_URL is not set");
+      const bucket = await getMediaBucket();
+      await bucket.put(key, await image.arrayBuffer(), {
+        // The name carries a timestamp, so a new avatar always has a new URL.
+        httpMetadata: { contentType: image.type, cacheControl: "public, max-age=31536000, immutable" },
+      });
+      imageUrl = `${MEDIA_URL}/${key}`;
+      if (oldKey) await bucket.delete(oldKey);
     } else if (removeImage) {
       imageUrl = null;
-      if (oldFileName) {
-        await supabase.storage.from(AVATAR_BUCKET).remove([oldFileName]);
-      }
+      if (oldKey) await (await getMediaBucket()).delete(oldKey);
     }
 
     const updateData: Record<string, unknown> = {
@@ -187,7 +173,7 @@ export async function PATCH(request: NextRequest) {
       updateData.image_url = imageUrl;
     }
 
-    const { data: updated, error: updateError } = await supabase
+    const { data: updated, error: updateError } = await db
       .from("litvm_raffle_game_users")
       .update(updateData)
       .eq("id", user.id)

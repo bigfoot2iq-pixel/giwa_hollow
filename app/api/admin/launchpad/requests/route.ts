@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import {
   isMissingTableError,
   LAUNCHPAD_REQUESTS_MIGRATION,
   LAUNCHPAD_REQUESTS_TABLE,
-} from "@/lib/supabase/errors";
+} from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 
 export const dynamic = "force-dynamic";
@@ -31,8 +31,8 @@ export async function GET(request: NextRequest) {
       200
     );
 
-    const supabase = await createServiceClient();
-    let query = supabase
+    const db = await createServiceClient();
+    let query = db
       .from("litvm_launchpad_requests")
       .select("*")
       .order("created_at", { ascending: false })
@@ -48,9 +48,9 @@ export async function GET(request: NextRequest) {
       // A missing table means the launchpad migration was never applied. Keep
       // the admin page usable and let the UI point at the migration instead of
       // failing every poll with a 500.
-      if (isMissingTableError(error, responseStatus)) {
+      if (isMissingTableError(error)) {
         console.warn(
-          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} in the Supabase SQL editor`
+          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} (npm run db:migrate)`
         );
         return NextResponse.json(
           {

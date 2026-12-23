@@ -10,7 +10,7 @@ import {
 import type {
   LaunchpadRequest,
   LaunchpadRequestStatus,
-} from "@/lib/supabase";
+} from "@/lib/db";
 import { formatCompactNumber } from "@/lib/utils/format";
 
 const STATUSES: LaunchpadRequestStatus[] = [
@@ -72,7 +72,7 @@ export function LaunchpadRequests() {
 
       if (data.setupRequired) {
         setSetupMigration(
-          data.migration || "supabase/migrations/20261113_launchpad.sql"
+          data.migration || "migrations/0001_init.sql"
         );
       }
 
@@ -215,9 +215,9 @@ export function LaunchpadRequests() {
             <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
               The <code className="font-mono">litvm_launchpad_requests</code>{" "}
               table does not exist yet, so community submissions cannot be
-              stored. Run{" "}
-              <code className="font-mono text-xs">{setupMigration}</code> in the
-              Supabase SQL editor, then retry.
+              stored. Apply{" "}
+              <code className="font-mono text-xs">{setupMigration}</code> with{" "}
+              <code className="font-mono text-xs">npm run db:migrate</code>, then retry.
             </p>
           </div>
           <button

@@ -8,8 +8,6 @@ All scripts require environment variables in `.env.local`:
 
 ```bash
 # Required for all scripts
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
 NEXT_PUBLIC_RPC_URL=https://sepolia-rpc.giwa.io
 
 # Required for activation script only

@@ -1,13 +1,6 @@
 /**
- * PostgREST caps every `select()` at a server-side default (1000 rows on
- * Supabase) and returns the truncated page without erroring or signalling that
- * more exist. Any table that outgrows that cap is read silently short.
- *
- * That is not a theoretical concern here: a raffle at its 10,000-participant cap
- * returned 1,000 entries, so the settlement draw saw a tenth of the entrants and
- * the reconciler mistook the missing 9,000 for new wallets.
- *
- * These helpers page explicitly with `.range()` until a short page arrives.
+ * Reads a large result one page at a time, so a raffle with thousands of
+ * entries never has to fit in a single D1 response.
  */
 
 const PAGE_SIZE = 1000;
@@ -22,12 +15,12 @@ type RangeQuery<T> = {
 /**
  * Read every row a query matches, one page at a time.
  *
- * `build` is called per page and must return a fresh query — PostgREST query
- * builders are single-use, so reusing one across pages silently rejects.
+ * `build` is called per page and must return a fresh query — query
+ * builders are single-use.
  *
  * @example
  *   const entries = await selectAll((from, to) =>
- *     supabase.from("litvm_raffle_entries").select("wallet_address").eq("raffle_id", id).range(from, to)
+ *     db.from("litvm_raffle_entries").select("wallet_address").eq("raffle_id", id).range(from, to)
  *   );
  */
 export async function selectAllPaged<T>(

@@ -1,11 +1,11 @@
-import { TheAriwaUser, UserRegistrationData } from '@/lib/supabase/types';
+import { TheAriwaUser, UserRegistrationData } from '@/lib/db/types';
 
 /**
  * Client-side profile helpers.
  *
  * All reads/writes go through /api/game-user, which holds the service-role key
  * server-side and verifies a wallet signature for updates. The browser never
- * touches Supabase directly for profile data.
+ * touches the database directly for profile data.
  */
 
 const AVATAR_MAX_SIZE = 200;

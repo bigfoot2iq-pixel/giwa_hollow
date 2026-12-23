@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { PointsIngestEvent } from "./snapshot.ts";
 
 export const MARKETPLACE_POINTS_MIGRATION =
-  "supabase/migrations/20261220_marketplace_points.sql";
+  "migrations/0001_init.sql";
 
 export const POINT_SCOPES_TABLE = "marketplace_point_scopes";
 export const POINT_RULES_TABLE = "marketplace_point_rules";
@@ -432,11 +432,6 @@ export function resolvePointAward(
 
 /** An event and the award it resolved to, before interval checks. */
 export type AwardCandidate = { event: AwardableEvent; award: ResolvedPointAward };
-
-/** True when 20261223_marketplace_points_ingest.sql has not been applied. */
-export function isMissingFunctionError(error: { code?: string | null } | null | undefined): boolean {
-  return error?.code === "PGRST202" || error?.code === "42883";
-}
 
 /** The indexer's wire format for one resolved award. */
 export function toIngestEvent({ event, award }: AwardCandidate): PointsIngestEvent {

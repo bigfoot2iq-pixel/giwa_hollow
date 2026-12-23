@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
 import { MARKETPLACE_POINTS_MIGRATION } from "@/lib/marketplace/points";
@@ -24,9 +24,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     try {
-      const result = await syncMarketplacePoints(supabase, { force: true });
+      const result = await syncMarketplacePoints(db, { force: true });
       return NextResponse.json(result, { headers: NO_STORE });
     } catch (error) {
       if (isMissingTableError(error as { code?: string; message?: string })) {

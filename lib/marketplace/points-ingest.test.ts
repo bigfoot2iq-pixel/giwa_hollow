@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMissingFunctionError, pointEventKey, toIngestEvent } from "./points.ts";
+import { pointEventKey, toIngestEvent } from "./points.ts";
 
 const TX = `0x${"a".repeat(64)}`;
 
@@ -35,11 +35,4 @@ test("a resolved award maps to the ingest wire format", () => {
   assert.doesNotThrow(() => JSON.stringify(wire));
   // Collection-wide offers have no token.
   assert.equal(toIngestEvent({ event: { ...event, tokenId: null }, award }).token_id, null);
-});
-
-test("only a missing function selects the pre-migration path", () => {
-  assert.equal(isMissingFunctionError({ code: "PGRST202" }), true);
-  assert.equal(isMissingFunctionError({ code: "42883" }), true);
-  assert.equal(isMissingFunctionError({ code: "23505" }), false);
-  assert.equal(isMissingFunctionError(null), false);
 });

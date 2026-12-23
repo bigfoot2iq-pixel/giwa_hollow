@@ -36,7 +36,7 @@ async function fetchPoints(wallet: string): Promise<PointsApiResponse> {
   return body as PointsApiResponse;
 }
 
-/** points.json, unless Supabase has not been set up (the API explains that). */
+/** points.json, unless the database has not been set up (the API explains that). */
 async function pointsSnapshot(): Promise<PointsSnapshot | undefined> {
   const points = await snapshots.points();
   return points.scopes.length > 0 ? points : undefined;

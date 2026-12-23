@@ -2,6 +2,8 @@
  * Durable Object that runs the indexer engine on an alarm loop. Only the
  * Worker's cron handler can reach it (worker.ts); no public route does.
  */
+import type { D1Database } from "../db/d1.ts";
+import { ingestPoints, pointsSnapshot } from "../db/points.ts";
 import { TICK_SECONDS } from "../marketplace/snapshot.ts";
 import { Engine, type Bucket, type IndexerConfig, type Store } from "./engine.ts";
 
@@ -30,6 +32,8 @@ export interface IndexerNamespace {
 export interface IndexerEnv {
   MARKET_INDEXER?: IndexerNamespace;
   MEDIA_BUCKET?: unknown;
+  /** The app's D1 database, for points. */
+  DB?: D1Database;
   INDEXER_MARKETPLACE_ADDRESS?: string;
   INDEXER_DEPLOY_BLOCK?: string;
   INDEXER_LAUNCHPAD_ADDRESS?: string;
@@ -38,9 +42,7 @@ export interface IndexerEnv {
   /** Comma-separated and tried first, before RPC_URL and the public endpoints. */
   INDEXER_RPC_URLS?: string;
   INDEXER_EXPLORER_URL?: string;
-  INDEXER_SUPABASE_URL?: string;
   RPC_URL?: string;
-  SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
 /** Answers eth_getLogs with an empty list for blocks that do have logs, so it is never used here. */
@@ -66,8 +68,6 @@ export function readConfig(env: IndexerEnv): IndexerConfig | null {
     // At most three, so a bad day still fits the free plan's 50 subrequests.
     rpcUrls: [...new Set(rpcUrls)].slice(0, 3),
     explorerUrl: env.INDEXER_EXPLORER_URL?.replace(/\/+$/, "") || undefined,
-    supabaseUrl: env.INDEXER_SUPABASE_URL?.replace(/\/+$/, "") || undefined,
-    supabaseKey: env.SUPABASE_SERVICE_ROLE_KEY || undefined,
   };
 }
 
@@ -104,12 +104,14 @@ export class MarketIndexer {
   constructor(state: DurableState, env: IndexerEnv) {
     this.storage = state.storage;
     const config = readConfig(env);
+    const d1 = env.DB;
     this.engine =
       config && env.MEDIA_BUCKET
         ? new Engine({
             config,
             store: createStore(state.storage),
             bucket: env.MEDIA_BUCKET as Bucket,
+            points: d1 && { ingest: (events) => ingestPoints(d1, events), snapshot: () => pointsSnapshot(d1) },
             fetch: (url, init) => fetch(url, init),
             now: () => Math.floor(Date.now() / 1000),
             warn: (text) => console.warn(`[market-indexer] ${text}`),

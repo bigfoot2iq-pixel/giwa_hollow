@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { isMarketIndexerEnabled, triggerPublicPointsSync } from "@/lib/marketplace/points-server";
 import { CACHE } from "@/lib/utils/cache";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
@@ -39,8 +39,8 @@ export async function GET(request: NextRequest) {
   const offset = (page - 1) * limit;
 
   try {
-    const supabase = await createServiceClient();
-    const { data, error } = await supabase.rpc(POINT_LEADERBOARD_RPC, {
+    const db = await createServiceClient();
+    const { data, error } = await db.rpc(POINT_LEADERBOARD_RPC, {
       limit_count: limit,
       offset_count: offset,
     });
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
       limit,
       hasMore: offset + limit < total,
     };
-    if (!isMarketIndexerEnabled()) after(() => triggerPublicPointsSync(supabase));
+    if (!isMarketIndexerEnabled()) after(() => triggerPublicPointsSync(db));
     return NextResponse.json(response, {
       headers: { "Cache-Control": CACHE.pointsLeaderboard },
     });

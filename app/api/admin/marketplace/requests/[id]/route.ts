@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import {
   adminUpdateSchema,
@@ -35,8 +35,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       return NextResponse.json({ error: "Nothing to update" }, { status: 400, headers: NO_STORE });
     }
 
-    const supabase = await createServiceClient();
-    const { data, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data, error, status } = await db
       .from(MARKETPLACE_REQUESTS_TABLE)
       .update({ ...update, updated_at: new Date().toISOString() })
       .eq("id", id)
@@ -44,7 +44,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       .single();
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         return NextResponse.json(
           { error: `Listing requests are not set up yet. Apply ${MARKETPLACE_REQUESTS_MIGRATION}, then retry.`, setupRequired: true },
           { status: 503, headers: NO_STORE },

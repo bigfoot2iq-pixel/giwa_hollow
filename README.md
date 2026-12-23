@@ -2,7 +2,7 @@
 
 A dApp on **GIWA Sepolia** (OP Stack L2): a gas faucet hub, an ARIWA ERC-20, an AMM ARIWA/ETH **swap pool**, platform **raffles**, and a pay-to-play **game** with a leaderboard.
 
-Built with Next.js (App Router), wagmi + viem + RainbowKit, Supabase, and Hardhat/Solidity contracts.
+Built with Next.js (App Router), wagmi + viem + RainbowKit, Cloudflare Workers (D1 + R2), and Hardhat/Solidity contracts.
 
 ## Network — GIWA Sepolia
 
@@ -21,7 +21,7 @@ Gas faucets: [faucet.giwa.io](https://faucet.giwa.io) (0.005 ETH/24h) · [Nodit]
 
 - **Frontend**: Next.js 16 (App Router), React, Tailwind CSS v4, framer-motion
 - **Web3**: wagmi, viem, RainbowKit, WalletConnect
-- **Backend**: Supabase (Postgres + storage), Next.js API routes
+- **Backend**: Next.js API routes on Cloudflare Workers, D1 (SQLite database `ariwa`), R2 (files)
 - **Contracts**: Solidity (OpenZeppelin), Hardhat, TypeChain
 
 ## Quick start
@@ -32,7 +32,7 @@ cp .env.example .env.local   # then fill in values (see below)
 npm run dev                  # http://localhost:3000
 ```
 
-Full deploy walkthrough (Supabase migrations + contract deploys) → **[SETUP_GIWA.md](./SETUP_GIWA.md)**.
+Full deploy walkthrough (database + contract deploys) → **[SETUP_GIWA.md](./SETUP_GIWA.md)**.
 
 ## Environment
 
@@ -41,8 +41,6 @@ Copy `.env.example` → `.env.local` and fill in:
 | Var | What |
 |---|---|
 | `NEXT_PUBLIC_CHAIN_ID` / `NEXT_PUBLIC_RPC_URL` / `NEXT_PUBLIC_EXPLORER_URL` | GIWA Sepolia network params |
-| `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase project (public) |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role (server-only) |
 | `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | WalletConnect / Reown project id |
 | `NEXT_PUBLIC_ADMIN_WALLET` | Admin wallet — gates `/admin`, owns contracts |
 | `WATCHDOG_ADDRESS` | Ends raffles / picks winners |
@@ -96,7 +94,7 @@ in the repo for a future deliberate re-enable. See
 `AriwaMarketplace.sol` (GIWA Sepolia `0x8874c7aAb39f4c06C9B5C6489341B52BBF988058`, verified):
 
 - **Curated collections** — only collections the owner launches can trade. Creators
-  submit `/marketplace/request`; the request lands in Supabase and the admin reviews it
+  submit `/marketplace/request`; the request lands in the database and the admin reviews it
   in **Admin → Marketplace**, then **Approve & launch** calls `addCollection` with the
   creator earnings and the page metadata (name, slug, images, links), stored on-chain.
   Collections can be edited or paused from the same tab.
@@ -117,8 +115,8 @@ in the repo for a future deliberate re-enable. See
 Data is read in the browser straight from GIWA (contract views + Blockscout's indexed
 log API for activity), or, with the indexer on, from shared snapshots (see
 [Indexer and snapshots](#indexer-and-snapshots)). Neither adds Worker API traffic; the request
-form and wallet points do. Run `supabase/migrations/20261120_marketplace_requests.sql` once for the request
-inbox; until then the form and admin inbox show a "not set up" state.
+form and wallet points do. Until the database migrations have run, the form and
+admin inbox show a "not set up" state.
 
 - **Wallet points** — `/marketplace` and profiles show each wallet's combined points, and
   `/leaderboard` ranks wallets by that total by default (the ARIWA Token tab keeps the
@@ -137,11 +135,7 @@ inbox; until then the form and admin inbox show a "not set up" state.
   (`txHash:logIndex`) once, so a sale's settlement transfer is not double-counted as a
   transfer. Configure intervals/rules and force a sync in
   **Admin → Marketplace → Marketplace points**; Recent awards shows the 10 latest entries
-  and loads 10 older ones at a time. Run
-  `supabase/migrations/20261220_marketplace_points.sql` to create the tables (safe to re-run
-  to upgrade earlier preview tables), then
-  `supabase/migrations/20261221_marketplace_points_leaderboard.sql` for the combined-points
-  leaderboard RPC; until then points surfaces show a "not set up" state.
+  and loads 10 older ones at a time.
 
 ### Indexer and snapshots
 
@@ -166,13 +160,10 @@ Worker. The file format is `lib/marketplace/snapshot.ts`; the reader is
 **Turn it on in this order.** The media domain caches a 404 for four hours, so nothing may ask
 for a snapshot before it exists:
 
-1. Apply the points migration, `supabase/migrations/20261223_marketplace_points_ingest.sql`.
+1. Apply the database migrations: `npm run db:migrate`.
 2. Deploy the new app code with both variables unset. The Worker's cron trigger starts the
    indexer within five minutes of that deploy; nothing else has to be started. It replays the
-   marketplace's history first (about ten minutes) and publishes nothing until it is done. The
-   new version must serve all traffic straight away (no gradual rollout): the previous
-   version's points sync writes without the lock the indexer uses, so running both could award
-   the same activity twice.
+   marketplace's history first (about ten minutes) and publishes nothing until it is done.
 3. Watch it with `npx wrangler tail giwa-hollow`; its messages start with `[market-indexer]`.
    Repeated "exceeded CPU" errors mean the plan's CPU limit is too low for it: stop here, the
    site keeps working as before.
@@ -204,6 +195,25 @@ set -a; . scripts/e2e/.env.e2e; set +a; npx next dev -p 3100       # terminal 2
 
 A switcher (admin / seller / buyer / bidder) appears bottom-left. `NEXT_PUBLIC_E2E_WALLET`
 must never be set for a deploy.
+
+## Database
+
+The app's tables live in their own Cloudflare D1 database, `ariwa`, bound to the Worker as `DB`.
+`lib/db/client.ts` is a small query builder in the style of supabase-js; multi-step operations are
+in `lib/db/operations.ts` and `lib/db/points.ts`.
+
+| Command | What |
+|---|---|
+| `npm run db:migrate:local` | Create or update the local database that `npm run dev` uses |
+| `npm run db:migrate` | Apply `migrations/` to production (before deploying code that needs them) |
+| `npx wrangler d1 execute ariwa --remote --command "SELECT ..."` | Query production |
+
+`npm run dev` never touches production data. On the free plan D1 allows 5 million rows read and
+100,000 rows written a day, shared by every database on the account; when a limit is hit, queries
+fail until midnight UTC. `wrangler d1 time-travel` restores an earlier state (7 days on the free plan).
+
+**Moving from Supabase.** The app used Supabase until December 2026. `scripts/import-supabase.mts`
+copied its tables over, and `supabase/migrations/` is the old schema, kept for reference only.
 
 ## Contracts
 

@@ -53,9 +53,6 @@ export function salesBody(meta: Meta, tiers: Record<string, string[]>, now: numb
   return `{"v":${SNAPSHOT_VERSION},"generatedAt":${now},"block":${meta.cursor},"tiers":{${lists.join(",")}}}`;
 }
 
-/** Wrap the database's JSON object without parsing it. Null when it is not an object. */
-export function pointsBody(json: string, now: number): string | null {
-  const text = json.trim();
-  if (!text.startsWith("{") || !text.includes('"rules"')) return null;
-  return `{"v":${SNAPSHOT_VERSION},"generatedAt":${now},${text.slice(1)}`;
+export function pointsBody(points: object, now: number): string {
+  return JSON.stringify({ v: SNAPSHOT_VERSION, generatedAt: now, ...points });
 }

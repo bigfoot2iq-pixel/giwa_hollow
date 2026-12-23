@@ -1,7 +1,7 @@
 /**
  * Replays the whole marketplace history through the indexer engine (read-only,
  * in memory) and compares the result with the contract's own views at the
- * same block. Nothing is written anywhere; Supabase calls are intercepted.
+ * same block. Nothing is written anywhere; points are only collected.
  *
  *   node --experimental-strip-types scripts/market-indexer-verify.mjs [rpc-url]
  */
@@ -14,10 +14,7 @@ import { parseBook } from "../lib/market-indexer/state.ts";
 
 const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const env = Object.fromEntries([...wrangler.matchAll(/"(INDEXER_\w+)": "([^"]+)"/g)].map((m) => [m[1], m[2]]));
-const config = {
-  ...readConfig({ ...env, SUPABASE_SERVICE_ROLE_KEY: "none" }),
-  supabaseUrl: "https://supabase.invalid",
-};
+const config = readConfig(env);
 const rpcUrl = process.argv[2] ?? config.rpcUrls[0];
 config.rpcUrls = [rpcUrl];
 
@@ -33,12 +30,11 @@ const engine = new Engine({
   bucket: { put: async (key, body) => void files.set(key, body) },
   fetch: async (url, init) => {
     requests++;
-    if (!url.startsWith(config.supabaseUrl)) return fetch(url, init);
-    if (url.endsWith("_ingest")) {
-      points.push(...JSON.parse(init.body).events);
-      return Response.json(0);
-    }
-    return Response.json({ scopes: [], rules: [], leaderboard: [], total: 0 });
+    return fetch(url, init);
+  },
+  points: {
+    ingest: async (events) => void points.push(...events),
+    snapshot: async () => ({ scopes: [], rules: [], leaderboard: [], total: 0 }),
   },
   now: () => Math.floor(Date.now() / 1000),
   warn: (text) => warnings.push(text),

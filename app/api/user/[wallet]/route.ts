@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { getRaffleStatus } from "@/lib/utils/raffles";
 import { getOnChainRaffleStates } from "@/lib/utils/chain";
 import { CACHE } from "@/lib/utils/cache";
@@ -15,19 +15,19 @@ export async function GET(
       return NextResponse.json({ error: "Invalid wallet address" }, { status: 400 });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const walletLower = wallet.toLowerCase();
 
-    // Reads are safe to run together; this used to be four serial PostgREST
+    // Reads are safe to run together; serially they would be four
     // round-trips on every profile page view.
     const [userResult, entriesResult, winsResult, transactionsResult] =
       await Promise.all([
-        supabase
+        db
           .from("litvm_raffle_users")
           .select("*")
           .eq("wallet_address", walletLower)
           .maybeSingle(),
-        supabase
+        db
           .from("litvm_raffle_entries")
           .select(
             `*,
@@ -36,7 +36,7 @@ export async function GET(
           .eq("wallet_address", walletLower)
           .order("created_at", { ascending: false })
           .limit(50),
-        supabase
+        db
           .from("litvm_raffle_winners")
           .select(
             `*,
@@ -45,7 +45,7 @@ export async function GET(
           .eq("wallet_address", walletLower)
           .order("created_at", { ascending: false })
           .limit(50),
-        supabase
+        db
           .from("litvm_raffle_transactions")
           .select("*")
           .eq("wallet_address", walletLower)

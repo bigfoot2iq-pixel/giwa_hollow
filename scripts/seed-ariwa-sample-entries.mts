@@ -11,7 +11,7 @@
  * Idempotent: entry inserts ignore duplicates, and the display stamp is a fixed
  * write. Reads .env.local. Run: node --experimental-strip-types scripts/seed-ariwa-sample-entries.mts
  */
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -73,9 +73,9 @@ async function collectLogs(chainId: number): Promise<Log[]> {
   });
 }
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+const { db, close } = await openDb();
 
-const { data: raffle, error: raffleErr } = await supa
+const { data: raffle, error: raffleErr } = await db
   .from("litvm_raffle_raffles")
   .select("id, chain_raffle_id, tokens_required, max_entries_per_user")
   .eq("slug", RAFFLE_SLUG)
@@ -139,17 +139,21 @@ for (const [wallet, f] of ordered) {
 if (rows.length === 0) throw new Error("no valid on-chain entries found to seed");
 if (rows.length < SAMPLE_SIZE) console.warn(`only found ${rows.length} valid entrants (wanted ${SAMPLE_SIZE})`);
 
-const { error: insErr, count } = await supa
+const { error: insErr, data: inserted } = await db
   .from("litvm_raffle_entries")
-  .upsert(rows, { onConflict: "raffle_id,wallet_address", ignoreDuplicates: true, count: "exact" });
+  .upsert(rows, { onConflict: "raffle_id,wallet_address", ignoreDuplicates: true })
+  .select("id");
+const count = inserted?.length;
 if (insErr) throw new Error(`entry insert failed: ${insErr.message}`);
 console.log(`inserted ${count ?? 0} sample entr${(count ?? 0) === 1 ? "y" : "ies"} (of ${rows.length} candidates; duplicates skipped)`);
 for (const r of rows) console.log(`  ${r.wallet_address}  x${r.entry_count}  ${r.tx_hash}`);
 
-const { error: dispErr } = await supa
+const { error: dispErr } = await db
   .from("litvm_raffle_raffles")
   .update({ participants_display: PARTICIPANTS_DISPLAY })
   .eq("id", raffle.id);
 if (dispErr) throw new Error(`display stamp failed: ${dispErr.message}`);
 console.log(`set participants_display = ${PARTICIPANTS_DISPLAY}`);
 console.log("done.");
+
+await close();

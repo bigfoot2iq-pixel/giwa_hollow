@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { User, Upload, X, CheckCircle, AlertCircle } from 'lucide-react';
-import { UserRegistrationData, TheAriwaUser } from '@/lib/supabase/types';
+import { UserRegistrationData, TheAriwaUser } from '@/lib/db/types';
 
 interface UserRegistrationModalProps {
   isOpen: boolean;

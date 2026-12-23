@@ -1,6 +1,6 @@
 /** Read-only: locate the RaffleEnded tx for a chain raffle id + dump admin logs. */
 import { createPublicClient, http, encodeEventTopics, decodeEventLog } from "viem";
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -57,12 +57,14 @@ for (const log of found) {
   console.log(`  args=${JSON.stringify(decoded.args, (_, v) => typeof v === "bigint" ? v.toString() : v)}`);
 }
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-const { data: logs, error } = await supa.from("litvm_raffle_admin_logs")
+const { db, close } = await openDb();
+const { data: logs, error } = await db.from("litvm_raffle_admin_logs")
   .select("*").order("created_at", { ascending: false }).limit(25);
 console.log(`\nadmin logs (${error?.message ?? logs?.length}):`);
 for (const l of logs ?? []) console.log(" ", l.created_at, l.action, JSON.stringify(l.details));
 
-const { data: winners } = await supa.from("litvm_raffle_winners").select("*").limit(20);
+const { data: winners } = await db.from("litvm_raffle_winners").select("*").limit(20);
 console.log(`\nALL rows in litvm_raffle_winners: ${winners?.length ?? 0}`);
 for (const w of winners ?? []) console.log(" ", JSON.stringify(w));
+
+await close();

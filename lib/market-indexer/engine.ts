@@ -12,12 +12,11 @@
  * the node tests exercise all of it.
  */
 import {
+  type PointsIngestEvent,
   BOOK_MIN_INTERVAL_SECONDS,
   MARKET_SNAPSHOT_KEY,
-  POINTS_INGEST_RPC,
   POINTS_INTERVAL_SECONDS,
   POINTS_SNAPSHOT_KEY,
-  POINTS_SNAPSHOT_RPC,
   SALES_INTERVAL_SECONDS,
   SALES_SNAPSHOT_KEY,
   TICK_SECONDS,
@@ -61,19 +60,25 @@ export interface Bucket {
   put(key: string, value: string, options: { httpMetadata: { contentType: string; cacheControl: string } }): Promise<unknown>;
 }
 
+/** The points tables in D1 (lib/db/points.ts). */
+export interface PointsStore {
+  ingest(events: PointsIngestEvent[]): Promise<unknown>;
+  snapshot(): Promise<object>;
+}
+
 export interface IndexerConfig extends PointsConfig {
   marketplace: string;
   deployBlock: number;
   rpcUrls: string[];
   explorerUrl?: string;
-  supabaseUrl?: string;
-  supabaseKey?: string;
 }
 
 export interface EngineDeps {
   config: IndexerConfig;
   store: Store;
   bucket: Bucket;
+  /** Without it no points are collected. */
+  points?: PointsStore;
   fetch: Fetch;
   /** Unix seconds. */
   now: () => number;
@@ -355,7 +360,7 @@ export class Engine {
     const events = decodeLogs(logs, this.sources);
     for (const address of applyEvents(state, events, config.marketplace).changed) tick.changed.add(address);
 
-    if (!recent || !config.supabaseUrl || !config.supabaseKey) return;
+    if (!recent || !this.deps.points) return;
     const points = pointsEvents(events, config, tick.now - POINTS_WINDOW_SECONDS);
     if (!points.length) return;
     if (meta.outbox + points.length > MAX_OUTBOX_EVENTS) {
@@ -583,22 +588,10 @@ export class Engine {
 
   /* ---- Points ------------------------------------------------------------ */
 
-  private async database(name: string, body: string): Promise<Response> {
-    const { supabaseUrl, supabaseKey } = this.deps.config;
-    const response = await this.deps.fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", apikey: supabaseKey!, authorization: `Bearer ${supabaseKey}` },
-      body,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!response.ok) throw new Error(`${name} ${response.status}: ${(await response.text()).slice(0, 200)}`);
-    return response;
-  }
-
   private async sendPoints(state: Memory, tick: Tick): Promise<void> {
     const { meta } = state;
-    const { config, store } = this.deps;
-    if (!config.supabaseUrl || !config.supabaseKey) return;
+    const { points: pointsStore, store } = this.deps;
+    if (!pointsStore) return;
 
     if (meta.outbox > 0 && (meta.outbox >= POINTS_BATCH || tick.now - meta.ran.flush >= POINTS_FLUSH_SECONDS)) {
       // Only committed rows are sent, so an event can never outlive its cursor.
@@ -615,8 +608,7 @@ export class Engine {
       }
       if (keys.length) {
         try {
-          const response = await this.database(POINTS_INGEST_RPC, `{"events":[${batch.join(",")}]}`);
-          await response.body?.cancel();
+          await pointsStore.ingest(JSON.parse(`[${batch.join(",")}]`));
           for (const key of keys) tick.changes.set(key, null);
           meta.outbox -= events;
           meta.ran.flush = tick.now;
@@ -631,9 +623,7 @@ export class Engine {
 
     if (!meta.live || tick.now - meta.ran.points < POINTS_INTERVAL_SECONDS) return;
     meta.ran.points = tick.now;
-    const response = await this.database(POINTS_SNAPSHOT_RPC, "{}");
-    const body = pointsBody(await response.text(), tick.now);
-    if (!body) throw new Error(`${POINTS_SNAPSHOT_RPC}: unexpected answer`);
+    const body = pointsBody(await pointsStore.snapshot(), tick.now);
     await this.put(meta, POINTS_SNAPSHOT_KEY, body, 120);
   }
 }

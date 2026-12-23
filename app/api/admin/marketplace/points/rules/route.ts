@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import {
   MARKETPLACE_POINTS_MIGRATION,
@@ -38,8 +38,8 @@ export async function POST(request: NextRequest) {
     }
     const input = validation.data;
 
-    const supabase = await createServiceClient();
-    const { data, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data, error, status } = await db
       .from(POINT_RULES_TABLE)
       .insert({
         scope: input.scope,
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         return NextResponse.json(
           { error: `Points are not set up yet. Apply ${MARKETPLACE_POINTS_MIGRATION}, then retry.`, setupRequired: true },
           { status: 503, headers: NO_STORE },

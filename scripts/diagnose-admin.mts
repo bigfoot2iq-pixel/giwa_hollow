@@ -6,7 +6,7 @@
 import "dotenv/config";
 import { createPublicClient, http, getAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 // .env.local is not loaded by dotenv/config by default
@@ -94,26 +94,23 @@ async function main() {
   hr();
 
   // ---- DB ----
-  const supa = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+  const { db } = await openDb();
 
-  const { data: admins, error: adminErr } = await supa
+  const { data: admins, error: adminErr } = await db
     .from("litvm_raffle_admin").select("wallet_address");
   line("== litvm_raffle_admin ==");
   if (adminErr) line(`ERROR: ${adminErr.message}`);
   else admins?.forEach((a) => line(`  ${a.wallet_address}`));
   hr();
 
-  const { data: raffles, error: rErr } = await supa
+  const { data: raffles, error: rErr } = await db
     .from("litvm_raffle_raffles")
     .select("id, title, slug, chain_raffle_id, max_participants, start_date, end_date, created_at")
     .order("created_at", { ascending: false });
 
   if (rErr) { line(`raffles query ERROR: ${rErr.message}`); return; }
 
-  const { data: entries } = await supa.from("litvm_raffle_entries").select("raffle_id, wallet_address");
+  const { data: entries } = await db.from("litvm_raffle_entries").select("raffle_id, wallet_address");
   const byRaffle = new Map<string, Set<string>>();
   const rowCount = new Map<string, number>();
   for (const e of entries ?? []) {
@@ -164,4 +161,4 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

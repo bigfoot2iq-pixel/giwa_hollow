@@ -2,7 +2,7 @@
  * Dry run of the reconciliation read path. Fetches live logs with the new paged
  * cursor walk and reports what WOULD be inserted/updated. Writes nothing.
  */
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -62,8 +62,8 @@ async function walk(id: number, from: bigint, maxPages: number) {
   return { logs: uniq, pages, raw: out.length };
 }
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
-const { data: raffles } = await supa
+const { db, close } = await openDb();
+const { data: raffles } = await db
   .from("litvm_raffle_raffles")
   .select("id, title, slug, chain_raffle_id, tokens_required, max_entries_per_user, max_participants");
 
@@ -84,10 +84,10 @@ for (const r of raffles ?? []) {
     folded.set(w, (folded.get(w) ?? 0n) + wei);
   }
 
-  // Paged, matching lib/supabase/paginate.ts — a plain select() stops at 1000.
+  // Paged, matching lib/db/paginate.ts.
   const existing: Array<{ wallet_address: string; entry_count: number }> = [];
   for (let p = 0; p < 200; p++) {
-    const { data, error } = await supa
+    const { data, error } = await db
       .from("litvm_raffle_entries")
       .select("wallet_address, entry_count")
       .eq("raffle_id", r.id)
@@ -117,3 +117,5 @@ for (const r of raffles ?? []) {
   console.log(`  WOULD insert=${inserts}  update=${updates}  skipped(sub-ticket)=${zero}`);
   console.log(`  => DB rows after sync: ${db.size + inserts}\n`);
 }
+
+await close();

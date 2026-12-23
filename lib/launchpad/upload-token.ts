@@ -5,7 +5,7 @@ import { LAUNCHPAD_COLLECTION } from "./constants";
  * Short-lived upload sessions.
  *
  * Verifying the admin wallet signature on every one of the 2,222 image PUTs
- * would mean 2,222 Supabase lookups and would trip the 60/min admin auth
+ * would mean 2,222 database lookups and would trip the 60/min admin auth
  * limiter. The admin signs once, the server issues this HMAC token, and the
  * upload routes verify the token locally.
  */

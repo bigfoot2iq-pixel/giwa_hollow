@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { RobinhoodRafflesABI, giwaSepolia } from "@/lib/contracts";
 import { createPublicClient, getAddress, http, parseEventLogs } from "viem";
@@ -99,10 +99,10 @@ export async function POST(request: NextRequest) {
     }
 
     const chainRaffleId = Number(raffleIdFromEvent);
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Check if this chain_raffle_id already exists
-    const { data: existingRaffle } = await supabase
+    const { data: existingRaffle } = await db
       .from("litvm_raffle_raffles")
       .select("id, chain_raffle_id, tx_hash")
       .eq("chain_raffle_id", chainRaffleId)
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
 
     const prizeTokenAddress = getAddress(raffleData.prizes[0].prize_token_address.toLowerCase() as `0x${string}`);
 
-    const { data: raffle, error } = await supabase
+    const { data: raffle, error } = await db
       .from("litvm_raffle_raffles")
       .insert({
         title: raffleData.title,
@@ -170,19 +170,19 @@ export async function POST(request: NextRequest) {
       prize_token_id: prize.prize_token_id ?? null,
     }));
 
-    const { error: prizeError } = await supabase
+    const { error: prizeError } = await db
       .from("litvm_raffle_prizes")
       .insert(prizeInserts);
 
     if (prizeError) {
       console.error("Error creating prizes:", prizeError);
-      await supabase.from("litvm_raffle_raffles").delete().eq("id", raffle.id);
+      await db.from("litvm_raffle_raffles").delete().eq("id", raffle.id);
       return NextResponse.json({ error: "Failed to create prizes" }, { status: 500 });
     }
 
     // Log admin action
     const adminWallet = request.headers.get("x-admin-wallet") || "unknown";
-    await supabase.from("litvm_raffle_admin_logs").insert({
+    await db.from("litvm_raffle_admin_logs").insert({
       admin_wallet: adminWallet,
       action: "create_raffle",
       details: { raffle_id: raffle.id, title: raffle.title },

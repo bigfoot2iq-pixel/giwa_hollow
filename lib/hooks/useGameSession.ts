@@ -6,7 +6,7 @@ import type {
   CreateSessionResponse, 
   ActiveSessionResponse,
   CompleteSessionResponse 
-} from "@/lib/supabase/types"
+} from "@/lib/db/types"
 
 interface UseGameSessionOptions {
   walletAddress?: string | null;

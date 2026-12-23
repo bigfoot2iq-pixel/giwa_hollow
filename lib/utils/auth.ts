@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { isAddress, verifyMessage } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { checkRateLimit } from "@/lib/utils/rateLimit";
 
 // The client caches one signature for five minutes, so the server window must
@@ -10,10 +10,10 @@ const ADMIN_SIGNATURE_MAX_AGE_MS = 5 * 60 * 1000;
 const ADMIN_CLOCK_SKEW_MS = 30 * 1000;
 
 async function isAdminWallet(wallet: string) {
-  const supabase = await createServiceClient();
+  const db = await createServiceClient();
   const walletLower = wallet.toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("litvm_raffle_admin")
     .select("wallet_address")
     .ilike("wallet_address", walletLower)
@@ -49,7 +49,7 @@ export async function verifyAdminSignature(request: NextRequest): Promise<boolea
     }
 
     // Reject malformed addresses before they reach viem or the admin lookup.
-    // Without this, a header like "%" becomes an `ilike` wildcard in Postgres.
+    // Without this, a header like "%" becomes an `ilike` wildcard in the database.
     if (!isAddress(wallet, { strict: false })) {
       return false;
     }

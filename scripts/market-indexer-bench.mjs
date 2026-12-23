@@ -47,12 +47,12 @@ const answer = (c) => {
 const store = memoryStore();
 const make = () =>
   new Engine({
-    config: { marketplace: MARKET, deployBlock: 1_000, rpcUrls: ["https://rpc"], supabaseUrl: "https://db", supabaseKey: "k" },
+    config: { marketplace: MARKET, deployBlock: 1_000, rpcUrls: ["https://rpc"] },
     store,
     bucket: { put: async (_, text) => void new TextEncoder().encode(text) },
+    points: { ingest: async () => 1, snapshot: async () => ({ scopes: [], rules: [] }) },
     now: () => START + head,
     fetch: async (url, init) => {
-      if (url.startsWith("https://db")) return Response.json(url.endsWith("_ingest") ? 1 : { scopes: [], rules: [] });
       const call = JSON.parse(init.body);
       if (call.method === "eth_getLogs") return new Response(body);
       return Response.json(Array.isArray(call) ? call.map(answer) : answer(call));

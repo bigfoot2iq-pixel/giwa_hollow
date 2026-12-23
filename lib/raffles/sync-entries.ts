@@ -1,7 +1,7 @@
 import { createPublicClient, encodeEventTopics, http } from "viem";
 import { RobinhoodRafflesABI, contracts, giwaSepolia } from "@/lib/contracts";
-import type { createServiceClient } from "@/lib/supabase/server";
-import { selectAllPaged } from "@/lib/supabase/paginate";
+import type { createServiceClient } from "@/lib/db/server";
+import { selectAllPaged } from "@/lib/db/paginate";
 
 type ServiceClient = Awaited<ReturnType<typeof createServiceClient>>;
 
@@ -66,7 +66,7 @@ const DEPLOY_BLOCK = process.env.RAFFLES_DEPLOY_BLOCK
   ? BigInt(process.env.RAFFLES_DEPLOY_BLOCK)
   : undefined;
 
-// Rows per insert statement. Supabase sends an array insert as one statement, so
+// Rows per insert statement. An array insert is sent as one statement, so
 // a single unique violation rolls back every row in it — one racing entry used to
 // discard the entire reconciliation. Chunking bounds that, and the retry path
 // below narrows a failed chunk down to just the offending rows.
@@ -74,7 +74,7 @@ const INSERT_CHUNK_SIZE = 500;
 
 const TOKEN_DECIMALS = 10n ** 18n;
 
-// tokens_spent / entry_count are Postgres INTEGER columns.
+// tokens_spent / entry_count are 32-bit integers, as in the original schema.
 const PG_INT_MAX = 2_147_483_647;
 
 export interface SyncableRaffle {
@@ -356,7 +356,7 @@ function toEntryCount(tokensWei: bigint, raffle: SyncableRaffle): number {
 }
 
 async function reconcile(
-  supabase: ServiceClient,
+  db: ServiceClient,
   raffle: SyncableRaffle,
   maxPages: number
 ): Promise<bigint | null> {
@@ -392,12 +392,12 @@ async function reconcile(
   const folded = foldByWallet(logs);
   if (folded.size === 0) return highestBlock;
 
-  // Paged: PostgREST truncates at 1000 rows, and a short read here reads as
+  // Paged and complete: a short read here reads as
   // "these wallets are new", so the reconciler retries inserts that already
   // exist and the unique violation takes the whole batch down with it.
   const existingRows = await selectAllPaged<{ wallet_address: string; entry_count: number }>(
     (from, to) =>
-      supabase
+      db
         .from("litvm_raffle_entries")
         .select("wallet_address, entry_count")
         .eq("raffle_id", raffle.id)
@@ -444,7 +444,7 @@ async function reconcile(
 
     for (let start = 0; start < inserts.length; start += INSERT_CHUNK_SIZE) {
       const chunk = inserts.slice(start, start + INSERT_CHUNK_SIZE);
-      const { error: insertErr } = await supabase
+      const { error: insertErr } = await db
         .from("litvm_raffle_entries")
         .insert(chunk.map(toRow));
 
@@ -461,7 +461,7 @@ async function reconcile(
         `Entry sync: chunk insert failed for raffle ${raffle.id} (${insertErr.message}), retrying ${chunk.length} rows individually`
       );
       for (const row of chunk) {
-        const { error: rowErr } = await supabase
+        const { error: rowErr } = await db
           .from("litvm_raffle_entries")
           .insert(toRow(row));
         if (!rowErr) inserted.push(row);
@@ -479,7 +479,7 @@ async function reconcile(
       // One statement for the batch. This used to be an awaited RPC per wallet,
       // which at 10k entrants exhausted the invocation before finishing and left
       // user stats permanently short.
-      const { error: statsErr } = await supabase.rpc("litvm_raffle_increment_user_entries_bulk", {
+      const { error: statsErr } = await db.rpc("litvm_raffle_increment_user_entries_bulk", {
         p_wallets: inserted.map((row) => row.wallet),
         p_counts: inserted.map((row) => row.entryCount),
       });
@@ -495,7 +495,7 @@ async function reconcile(
   for (const row of updates) {
     // tx_hash is left alone: it is UNIQUE and the original row already carries
     // valid proof of entry.
-    const { error: updateErr } = await supabase
+    const { error: updateErr } = await db
       .from("litvm_raffle_entries")
       .update({
         entry_count: row.entryCount,
@@ -515,7 +515,7 @@ async function reconcile(
   }
 
   if (updated.length > 0) {
-    const { error: statsErr } = await supabase.rpc("litvm_raffle_increment_user_entries_bulk", {
+    const { error: statsErr } = await db.rpc("litvm_raffle_increment_user_entries_bulk", {
       p_wallets: updated.map((row) => row.wallet),
       p_counts: updated.map((row) => row.delta),
     });
@@ -541,11 +541,11 @@ function ttlFor(raffle: SyncableRaffle): number {
  * True when the persisted marker says the window has not elapsed. Falls back to
  * a targeted read when the caller didn't select `entries_synced_at`.
  */
-async function isThrottled(supabase: ServiceClient, raffle: SyncableRaffle): Promise<boolean> {
+async function isThrottled(db: ServiceClient, raffle: SyncableRaffle): Promise<boolean> {
   let syncedAt = raffle.entries_synced_at;
 
   if (syncedAt === undefined) {
-    const { data } = await supabase
+    const { data } = await db
       .from("litvm_raffle_raffles")
       .select("entries_synced_at")
       .eq("id", raffle.id)
@@ -570,7 +570,7 @@ async function isThrottled(supabase: ServiceClient, raffle: SyncableRaffle): Pro
  * silently drop direct entrants from the on-chain draw.
  */
 export async function syncRaffleEntriesFromChain(
-  supabase: ServiceClient,
+  db: ServiceClient,
   raffle: SyncableRaffle,
   options: { force?: boolean } = {}
 ): Promise<void> {
@@ -583,7 +583,7 @@ export async function syncRaffleEntriesFromChain(
     // Fast path: this instance synced recently, so skip without any I/O.
     const last = lastSyncedAt.get(raffle.id);
     if (last !== undefined && Date.now() - last < ttlFor(raffle)) return;
-    if (await isThrottled(supabase, raffle)) {
+    if (await isThrottled(db, raffle)) {
       lastSyncedAt.set(raffle.id, Date.now());
       return;
     }
@@ -593,7 +593,7 @@ export async function syncRaffleEntriesFromChain(
     let syncedBlock: bigint | null = null;
     try {
       syncedBlock = await reconcile(
-        supabase,
+        db,
         raffle,
         options.force ? MAX_PAGES_FORCED : MAX_PAGES_THROTTLED
       );
@@ -617,7 +617,7 @@ export async function syncRaffleEntriesFromChain(
       };
       if (syncedBlock !== null) stamp.entries_synced_block = syncedBlock.toString();
 
-      const { error: stampErr } = await supabase
+      const { error: stampErr } = await db
         .from("litvm_raffle_raffles")
         .update(stamp)
         .eq("id", raffle.id);
@@ -633,7 +633,7 @@ export async function syncRaffleEntriesFromChain(
 
 /** Reconcile a set of raffles with bounded concurrency. */
 export async function syncManyRaffleEntriesFromChain(
-  supabase: ServiceClient,
+  db: ServiceClient,
   raffles: SyncableRaffle[],
   concurrency = 5
 ): Promise<void> {
@@ -643,7 +643,7 @@ export async function syncManyRaffleEntriesFromChain(
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
     while (cursor < queue.length) {
       const raffle = queue[cursor++];
-      await syncRaffleEntriesFromChain(supabase, raffle);
+      await syncRaffleEntriesFromChain(db, raffle);
     }
   });
 
@@ -658,10 +658,10 @@ export async function syncManyRaffleEntriesFromChain(
  * Deliberately throttle-respecting rather than forced, so cron frequency does
  * not drive cost: the persisted window governs regardless of how often this runs.
  */
-export async function reconcileOpenRaffles(supabase: ServiceClient): Promise<number> {
+export async function reconcileOpenRaffles(db: ServiceClient): Promise<number> {
   const nowIso = new Date().toISOString();
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("litvm_raffle_raffles")
     .select(SYNCABLE_RAFFLE_COLUMNS)
     .lte("start_date", nowIso)
@@ -674,6 +674,6 @@ export async function reconcileOpenRaffles(supabase: ServiceClient): Promise<num
   }
 
   const raffles = (data ?? []) as SyncableRaffle[];
-  await syncManyRaffleEntriesFromChain(supabase, raffles);
+  await syncManyRaffleEntriesFromChain(db, raffles);
   return raffles.length;
 }

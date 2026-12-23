@@ -1,6 +1,6 @@
 import { createPublicClient, http, type Abi } from "viem";
 import { contracts, giwaSepolia, RobinhoodRafflesABI } from "@/lib/contracts";
-import type { RaffleStatus } from "@/lib/supabase";
+import type { RaffleStatus } from "@/lib/db";
 
 // On-chain RaffleState enum: CREATED=0, ACTIVE=1, COMPLETED=2, CANCELLED=3
 const CHAIN_STATE_MAP: Record<number, RaffleStatus> = {

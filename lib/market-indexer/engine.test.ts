@@ -64,7 +64,7 @@ function world() {
 
   const make = () =>
     new Engine({
-      config: { marketplace: MARKET, deployBlock: DEPLOY, swapPool: POOL, ariwaToken: TOKEN, launchpad: NFT, rpcUrls: ["https://rpc"], supabaseUrl: "https://db", supabaseKey: "k" },
+      config: { marketplace: MARKET, deployBlock: DEPLOY, swapPool: POOL, ariwaToken: TOKEN, launchpad: NFT, rpcUrls: ["https://rpc"] },
       store: guarded,
       bucket: {
         async put(key, body) {
@@ -72,15 +72,20 @@ function world() {
           files.set(key, body);
         },
       },
+      points: {
+        async ingest(events) {
+          if (flags.databaseDown) throw new Error("down");
+          sent.push(events);
+        },
+        async snapshot() {
+          if (flags.databaseDown) throw new Error("down");
+          return { scopes: [], rules: [], leaderboard: [], total: 0 };
+        },
+      },
       now: () => T0 + head,
       warn: (m) => warnings.push(m),
       async fetch(url, init) {
         const body = JSON.parse(String(init!.body));
-        if (url.startsWith("https://db")) {
-          if (flags.databaseDown) return new Response("down", { status: 500 });
-          if (url.endsWith("_ingest")) sent.push(body.events);
-          return Response.json(url.endsWith("_ingest") ? 1 : { scopes: [], rules: [], leaderboard: [], total: 0 });
-        }
         if (flags.rpcDown) return new Response("", { status: 429 });
         const one = (c: { id: number; method: string; params: unknown[] }) => {
           try {

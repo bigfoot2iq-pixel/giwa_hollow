@@ -125,7 +125,7 @@ export interface SalesSnapshot extends SnapshotHeader {
   };
 }
 
-/** Points rules and the top of the leaderboard, copied from Supabase. */
+/** Points rules and the top of the leaderboard, copied from the database. */
 export interface PointsSnapshot {
   v: typeof SNAPSHOT_VERSION;
   generatedAt: number;
@@ -146,15 +146,13 @@ export interface PointsSnapshot {
 }
 
 /**
- * Supabase RPC the indexer calls with a chronological batch (at most 500) of
+ * Operation (lib/db/points.ts) that takes a chronological batch (at most 500) of
  * raw events. The database applies rules, intervals and totals. Idempotent by
  * event_key, so a retried batch is safe. Returns the number of awards.
  */
 export const POINTS_INGEST_RPC = "marketplace_points_ingest";
-/** Supabase RPC returning everything in PointsSnapshot except v/generatedAt. */
-export const POINTS_SNAPSHOT_RPC = "marketplace_points_snapshot";
 
-/** One element of the RPC's `events` jsonb argument. */
+/** One element of the operation's `events` argument. */
 export interface PointsIngestEvent {
   /** `${txHash}:${logIndex}:${activity}`, as pointEventKey builds it. */
   event_key: string;

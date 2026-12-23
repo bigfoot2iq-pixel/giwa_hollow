@@ -4,12 +4,12 @@
  * The marketplace itself is read client-side from chain logs. Points need a
  * durable, idempotent ledger, so this module scans the relevant on-chain logs
  * (through the same explorer/RPC path as the marketplace UI), resolves each
- * event's scope/window/rule, and appends it to Supabase exactly once per log.
+ * event's scope/window/rule, and appends it to the database exactly once per log.
  */
 import { decodeEventLog, encodeEventTopics, type Address, type Hex } from "viem";
 import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
 import { AriwaSwapPoolABI } from "@/lib/contracts/AriwaSwapPoolABI";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import {
   decodeMarketLog,
   fetchLogs,
@@ -31,15 +31,12 @@ import {
   POINT_RULES_TABLE,
   POINT_SCOPES_TABLE,
   POINT_SYNC_TABLE,
-  canAwardWithinInterval,
   classifyPointScope,
   normalizePointWindowHours,
-  pointAwardKey,
   pointEventKey,
   resolvePointAward,
   sumWalletPoints,
   emptyWalletPoints,
-  isMissingFunctionError,
   toIngestEvent,
   type AwardCandidate,
   type AwardableEvent,
@@ -109,8 +106,6 @@ const isoToSeconds = (iso: string | null | undefined): number | null => {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 };
 
-const secondsToIso = (seconds: number): string => new Date(seconds * 1000).toISOString();
-
 export function scopeFromRow(row: ScopeRow): PointScopeConfig {
   return {
     scope: row.scope as PointScope,
@@ -157,11 +152,11 @@ export interface PointsConfig {
 }
 
 /** Read scope windows, activity rules and sync state. Throws on missing tables. */
-export async function loadPointsConfig(supabase: DbClient): Promise<PointsConfig> {
+export async function loadPointsConfig(db: DbClient): Promise<PointsConfig> {
   const [scopeResult, ruleResult, syncResult] = await Promise.all([
-    supabase.from(POINT_SCOPES_TABLE).select("scope, enabled, window_hours, updated_at"),
-    supabase.from(POINT_RULES_TABLE).select("id, scope, activity, points, enabled, created_at, updated_at").order("created_at", { ascending: true }),
-    supabase.from(POINT_SYNC_TABLE).select("id, last_synced_at, last_error").eq("id", 1).maybeSingle(),
+    db.from(POINT_SCOPES_TABLE).select("scope, enabled, window_hours, updated_at"),
+    db.from(POINT_RULES_TABLE).select("id, scope, activity, points, enabled, created_at, updated_at").order("created_at", { ascending: true }),
+    db.from(POINT_SYNC_TABLE).select("id, last_synced_at, last_error").eq("id", 1).maybeSingle(),
   ]);
   if (scopeResult.error) throw scopeResult.error;
   if (ruleResult.error) throw ruleResult.error;
@@ -191,14 +186,14 @@ export async function loadPointsConfig(supabase: DbClient): Promise<PointsConfig
 
 /** Wallet points totals plus its most recent point awards. */
 export async function loadWalletPoints(
-  supabase: DbClient,
+  db: DbClient,
   wallet?: string | null,
 ): Promise<{ wallet: WalletPoints | null; events: PointEvent[] }> {
   if (!wallet) return { wallet: null, events: [] };
   const walletLower = wallet.toLowerCase();
   const [balanceResult, eventsResult] = await Promise.all([
-    supabase.from(POINT_BALANCES_VIEW).select("scope, points").eq("wallet", walletLower),
-    supabase
+    db.from(POINT_BALANCES_VIEW).select("scope, points").eq("wallet", walletLower),
+    db
       .from(POINT_EVENTS_TABLE)
       .select("id, event_key, wallet, scope, activity, collection, token_id, points, rule_id, tx_hash, block_number, event_timestamp, created_at")
       .eq("wallet", walletLower)
@@ -283,77 +278,18 @@ function transferEvents(
   return out;
 }
 
-/**
- * Award through the database, which applies intervals itself. Null when the
- * function does not exist yet and the caller has to do it.
- */
+/** Award through the database, which applies the intervals. */
 export async function ingestCandidates(
-  supabase: Pick<DbClient, "rpc">,
+  db: Pick<DbClient, "rpc">,
   candidates: readonly AwardCandidate[],
-): Promise<number | null> {
+): Promise<number> {
   let awarded = 0;
   for (let i = 0; i < candidates.length; i += INSERT_BATCH) {
-    const { data, error } = await supabase.rpc(POINTS_INGEST_RPC, {
+    const { data, error } = await db.rpc(POINTS_INGEST_RPC, {
       events: candidates.slice(i, i + INSERT_BATCH).map(toIngestEvent),
     });
-    if (error) {
-      if (i === 0 && isMissingFunctionError(error)) return null;
-      throw error;
-    }
-    awarded += Number(data ?? 0);
-  }
-  return awarded;
-}
-
-/** Pre-migration path: intervals checked here, then a plain upsert. */
-async function insertCandidates(
-  supabase: DbClient,
-  candidates: readonly AwardCandidate[],
-  activeScopes: readonly PointScopeConfig[],
-  maxWindowSeconds: number,
-): Promise<number> {
-  const windowByScope = new Map(
-    activeScopes.map((scope) => [scope.scope, normalizePointWindowHours(scope.windowHours)]),
-  );
-  const latestAwards = await loadLatestAwardTimestamps(
-    supabase,
-    activeScopes.map((scope) => scope.scope),
-    candidates.map(({ award }) => award.wallet),
-    Math.min(...candidates.map(({ event }) => event.timestamp)) - maxWindowSeconds,
-  );
-
-  const rows: Array<Record<string, unknown>> = [];
-  for (const { event, award } of candidates) {
-    const key = pointAwardKey(award.wallet, award.scope, award.activity);
-    const windowHours = windowByScope.get(award.scope) ?? DEFAULT_POINT_WINDOW_HOURS;
-    if (!canAwardWithinInterval(latestAwards.get(key), event.timestamp, windowHours)) {
-      continue;
-    }
-    latestAwards.set(key, event.timestamp);
-    rows.push({
-      event_key: event.eventKey,
-      wallet: award.wallet,
-      scope: award.scope,
-      activity: award.activity,
-      collection: event.collection.toLowerCase(),
-      token_id: event.tokenId !== undefined && event.tokenId !== null ? String(event.tokenId) : null,
-      points: award.points,
-      rule_id: award.ruleId,
-      tx_hash: event.txHash ?? event.eventKey.split(":")[0],
-      block_number: event.blockNumber !== undefined && event.blockNumber !== null ? Number(event.blockNumber) : null,
-      event_timestamp: secondsToIso(event.timestamp),
-    });
-  }
-
-  let awarded = 0;
-  for (let i = 0; i < rows.length; i += INSERT_BATCH) {
-    const batch = rows.slice(i, i + INSERT_BATCH);
-    const { data, error } = await supabase
-      .from(POINT_EVENTS_TABLE)
-      .upsert(batch, { onConflict: "event_key", ignoreDuplicates: true })
-      .select("id");
     if (error) throw error;
-    awarded += data?.length ?? 0;
+    awarded += Number(data ?? 0);
   }
   return awarded;
 }
@@ -370,10 +306,10 @@ export interface SyncResult extends PointSyncState {
  * `force: false` (public requests) concurrent traffic is throttled.
  */
 export async function syncMarketplacePoints(
-  supabase: DbClient,
+  db: DbClient,
   options: { force?: boolean; now?: number; skipThrottle?: boolean } = {},
 ): Promise<SyncResult> {
-  const config = await loadPointsConfig(supabase);
+  const config = await loadPointsConfig(db);
   const now = options.now ?? Math.floor(Date.now() / 1000);
 
   if (
@@ -397,7 +333,7 @@ export async function syncMarketplacePoints(
 
   const finish = async (error: string | null) => {
     const syncedAt = new Date().toISOString();
-    await supabase
+    await db
       .from(POINT_SYNC_TABLE)
       .upsert({ id: 1, last_synced_at: syncedAt, last_error: error, updated_at: syncedAt }, { onConflict: "id" });
   };
@@ -420,10 +356,8 @@ export async function syncMarketplacePoints(
     // Scan the widest active rolling interval. Block lookups are rounded to the
     // hour so repeated syncs reuse the same cached block.
     let scanStart = now;
-    let maxWindowSeconds = 0;
     for (const scope of activeScopes) {
       const seconds = normalizePointWindowHours(scope.windowHours) * 3600;
-      maxWindowSeconds = Math.max(maxWindowSeconds, seconds);
       scanStart = Math.min(scanStart, now - seconds);
     }
     const scanStartHour = Math.floor(scanStart / 3600) * 3600;
@@ -629,11 +563,7 @@ export async function syncMarketplacePoints(
         a.event.eventKey.localeCompare(b.event.eventKey),
     );
 
-    // Prefer the database function: it takes the same lock as the indexer's
-    // batches, so the two writers can never award one interval twice.
-    const awarded =
-      (await ingestCandidates(supabase, candidates)) ??
-      (await insertCandidates(supabase, candidates, activeScopes, maxWindowSeconds));
+    const awarded = await ingestCandidates(db, candidates);
 
     await finish(null);
     return {
@@ -656,22 +586,17 @@ export async function syncMarketplacePoints(
  * already claimed it, so concurrent page loads never stack log scans.
  */
 export async function claimPublicPointsSync(
-  supabase: DbClient,
+  db: DbClient,
   nowMs = Date.now(),
 ): Promise<boolean> {
   const nowIso = new Date(nowMs).toISOString();
-  // PostgREST splits `or` filters on dots, so the cutoff drops fractional seconds.
-  const cutoffIso = new Date(nowMs - PUBLIC_SYNC_THROTTLE_MS)
-    .toISOString()
-    .replace(/\.\d{3}Z$/, "Z");
-  // Keep last_synced_at in the projection: PostgREST resolves `or` filters
-  // against the selected columns on an UPDATE.
-  const { data, error } = await supabase
+  const cutoffIso = new Date(nowMs - PUBLIC_SYNC_THROTTLE_MS).toISOString();
+  const { data, error } = await db
     .from(POINT_SYNC_TABLE)
     .update({ last_synced_at: nowIso, updated_at: nowIso })
     .eq("id", 1)
     .or(`last_synced_at.is.null,last_synced_at.lt.${cutoffIso}`)
-    .select("id, last_synced_at");
+    .select("id");
   if (error) throw error;
   return (data?.length ?? 0) > 0;
 }
@@ -687,13 +612,13 @@ let publicPointsSyncInFlight: Promise<void> | null = null;
  * Run the throttled public points sync away from the request path. Requests
  * return stored balances immediately; fresh awards land on the next poll.
  */
-export function triggerPublicPointsSync(supabase: DbClient): Promise<void> {
+export function triggerPublicPointsSync(db: DbClient): Promise<void> {
   if (isMarketIndexerEnabled()) return Promise.resolve();
   if (publicPointsSyncInFlight) return publicPointsSyncInFlight;
   publicPointsSyncInFlight = (async () => {
     try {
-      if (!(await claimPublicPointsSync(supabase))) return;
-      await syncMarketplacePoints(supabase, { skipThrottle: true });
+      if (!(await claimPublicPointsSync(db))) return;
+      await syncMarketplacePoints(db, { skipThrottle: true });
     } catch (error) {
       const message =
         error instanceof Error
@@ -709,59 +634,6 @@ export function triggerPublicPointsSync(supabase: DbClient): Promise<void> {
   return publicPointsSyncInFlight;
 }
 
-/**
- * Latest awarded event timestamp per wallet + pool + activity, for the recent
- * window that can block a new award. Only candidate wallets are read.
- */
-async function loadLatestAwardTimestamps(
-  supabase: DbClient,
-  scopes: readonly PointScope[],
-  wallets: readonly string[],
-  cutoff: number,
-): Promise<Map<string, number>> {
-  const latest = new Map<string, number>();
-  if (scopes.length === 0 || wallets.length === 0 || !Number.isFinite(cutoff)) return latest;
-
-  const uniqueWallets = [...new Set(wallets.map((wallet) => wallet.toLowerCase()))];
-  const cutoffIso = secondsToIso(Math.max(0, Math.floor(cutoff)));
-  const WALLET_CHUNK = 100;
-  const PAGE = 1000;
-
-  for (let offset = 0; offset < uniqueWallets.length; offset += WALLET_CHUNK) {
-    const chunk = uniqueWallets.slice(offset, offset + WALLET_CHUNK);
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await supabase
-        .from(POINT_EVENTS_TABLE)
-        .select("wallet, scope, activity, event_timestamp")
-        .in("scope", scopes)
-        .in("wallet", chunk)
-        .gte("event_timestamp", cutoffIso)
-        .order("id", { ascending: true })
-        .range(from, from + PAGE - 1);
-      if (error) throw error;
-      const rows = (data ?? []) as Array<{
-        wallet: string;
-        scope: string;
-        activity: string;
-        event_timestamp: string;
-      }>;
-      for (const row of rows) {
-        const timestamp = isoToSeconds(row.event_timestamp);
-        if (timestamp === null) continue;
-        const key = pointAwardKey(
-          row.wallet,
-          row.scope as PointScope,
-          row.activity as PointActivity,
-        );
-        const previous = latest.get(key);
-        if (previous === undefined || timestamp > previous) latest.set(key, timestamp);
-      }
-      if (rows.length < PAGE) break;
-    }
-  }
-  return latest;
-}
-
 export interface RecentPointEvents {
   events: PointEvent[];
   hasMore: boolean;
@@ -769,13 +641,13 @@ export interface RecentPointEvents {
 
 /** Admin-only page of newest ledger entries. */
 export async function loadRecentPointEvents(
-  supabase: DbClient,
+  db: DbClient,
   limit = 10,
   offset = 0,
 ): Promise<RecentPointEvents> {
   const safeLimit = Math.max(1, Math.min(50, Math.floor(limit) || 10));
   const safeOffset = Math.max(0, Math.floor(offset) || 0);
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from(POINT_EVENTS_TABLE)
     .select("id, event_key, wallet, scope, activity, collection, token_id, points, rule_id, tx_hash, block_number, event_timestamp, created_at")
     .order("created_at", { ascending: false })

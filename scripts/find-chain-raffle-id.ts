@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 
 /**
  * Script to find the chain_raffle_id for a raffle
@@ -6,15 +6,7 @@ import { createClient } from "@supabase/supabase-js";
  */
 
 async function findChainRaffleId(searchTerm: string) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    console.error("❌ Error: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in environment");
-    process.exit(1);
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseKey);
+  const { db } = await openDb();
 
   console.log(`\n🔍 Searching for raffle: "${searchTerm}"\n`);
 
@@ -22,7 +14,7 @@ async function findChainRaffleId(searchTerm: string) {
     // Try to search by ID first
     const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(searchTerm);
     
-    let query = supabase
+    let query = db
       .from("litvm_raffle_raffles")
       .select("id, title, chain_raffle_id, start_date, end_date, created_at");
 
@@ -84,4 +76,4 @@ if (!searchTerm) {
   process.exit(1);
 }
 
-findChainRaffleId(searchTerm);
+findChainRaffleId(searchTerm).then(() => process.exit(0));
