@@ -43,7 +43,9 @@ export interface IndexerEnv {
   SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
-const PUBLIC_RPCS = ["https://sepolia-rpc.giwa.io", "https://giwa-sepolia-testnet.api.pocket.network"];
+/** Answers eth_getLogs with an empty list for blocks that do have logs, so it is never used here. */
+const INCOMPLETE_RPC = /\.pocket\.network/;
+const PUBLIC_RPCS = ["https://sepolia-rpc.giwa.io", "https://sepolia-rpc-flashblocks.giwa.io"];
 const MAX_BACKOFF_SECONDS = 300;
 
 /** Null when the marketplace is not configured. */
@@ -52,7 +54,9 @@ export function readConfig(env: IndexerEnv): IndexerConfig | null {
   const marketplace = address(env.INDEXER_MARKETPLACE_ADDRESS);
   const deployBlock = Number(env.INDEXER_DEPLOY_BLOCK);
   if (!marketplace || !Number.isSafeInteger(deployBlock) || deployBlock <= 0) return null;
-  const rpcUrls = [...(env.INDEXER_RPC_URLS ?? "").split(","), env.RPC_URL ?? "", ...PUBLIC_RPCS].map((u) => u.trim()).filter(Boolean);
+  const rpcUrls = [...(env.INDEXER_RPC_URLS ?? "").split(","), env.RPC_URL ?? "", ...PUBLIC_RPCS]
+    .map((u) => u.trim().replace(/\/+$/, ""))
+    .filter((u) => u && !INCOMPLETE_RPC.test(u));
   return {
     marketplace,
     deployBlock,

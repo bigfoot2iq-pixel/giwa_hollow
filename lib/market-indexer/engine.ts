@@ -42,6 +42,7 @@ import {
   recheckAll,
   removeListing,
   serializeBook,
+  STATE_VERSION,
   summarize,
   type Book,
   type Meta,
@@ -142,9 +143,18 @@ export class Engine {
     if (this.memory) return this.memory;
     const { store, config } = this.deps;
     const saved = store.get("meta");
+    let meta = saved ? (JSON.parse(saved) as Meta) : createMeta(config.deployBlock, MAX_CHUNK);
+    if (meta.v !== STATE_VERSION) {
+      // Replayed point events are recognised by their key, so none count twice.
+      const { day, puts, rows } = meta;
+      meta = { ...createMeta(config.deployBlock, MAX_CHUNK), day, puts, rows };
+      const reset = new Map<string, string | null>(store.range("", "~").map(([key]) => [key, null]));
+      store.commit(reset.set("meta", JSON.stringify(meta)));
+      this.warn("state version changed, replaying from the deploy block");
+    }
     const books = new Map<string, Book>();
     const memory: Memory = {
-      meta: saved ? (JSON.parse(saved) as Meta) : createMeta(config.deployBlock, MAX_CHUNK),
+      meta,
       books,
       book(address) {
         let book = books.get(address);

@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { MARKET_SNAPSHOT_KEY, SALES_SNAPSHOT_KEY, bookSnapshotKey, type BookSnapshot, type MarketSnapshot, type PointsIngestEvent, type SalesSnapshot } from "../marketplace/snapshot.ts";
 import { TOPIC, type RpcLog } from "./decode.ts";
 import { Engine, type Store } from "./engine.ts";
+import { Rpc } from "./rpc.ts";
+import { readConfig } from "./durable-object.ts";
 import { parseBook, serializeBook, type Meta } from "./state.ts";
 import { memoryStore } from "./testing.ts";
 
@@ -259,6 +261,44 @@ test("indexer: outages of the RPC, R2 and the database heal by themselves", asyn
   assert.deepEqual(ids(w.book()), ["1"]);
   assert.equal(w.meta().outbox, 0);
   assert.equal(w.sent.flat().filter((e) => e.activity === "listing").length, 1);
+});
+
+test("indexer: state saved by an older version is rebuilt from the chain", async () => {
+  const w = world();
+  w.addCollection();
+  w.currency(ETH, true);
+  w.list(1, 11, 100);
+  w.list(2, 12, 200);
+  await w.settle();
+  const good = w.book();
+  // What a provider that hid some logs left behind.
+  const meta = JSON.parse(w.store.get("meta")!);
+  w.store.data.set("meta", JSON.stringify({ ...meta, v: 1 }));
+  w.store.data.set(`c:${NFT}`, "");
+  w.restart();
+  await w.settle();
+  assert.deepEqual(w.book().listings, good.listings);
+  assert.equal(JSON.parse(w.store.get("meta")!).v, meta.v);
+});
+
+test("config: the provider that hides logs is never used", () => {
+  const config = readConfig({
+    INDEXER_MARKETPLACE_ADDRESS: MARKET, INDEXER_DEPLOY_BLOCK: "1000",
+    RPC_URL: "https://giwa-sepolia-testnet.api.pocket.network/",
+  } as unknown as Parameters<typeof readConfig>[0]);
+  assert.ok(config && config.rpcUrls.length >= 2);
+  assert.ok(config.rpcUrls.every((url) => !url.includes("pocket")));
+});
+
+test("rpc: a rate-limited request is repeated, then given up", async () => {
+  let calls = 0;
+  const limited = (times: number) =>
+    new Rpc(async () => (++calls <= times ? new Response("", { status: 429 }) : Response.json({ id: 0, result: "0x1" })), "https://rpc");
+  assert.equal(await limited(1).call("eth_blockNumber", []), "0x1");
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(limited(9).call("eth_blockNumber", []), /RPC 429/);
+  assert.equal(calls, 3);
 });
 
 test("indexer: market.json never names a book file that does not exist", async () => {

@@ -14,6 +14,8 @@ export interface RpcResult {
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 const TIMEOUT_MS = 10_000;
+/** Workers share outgoing addresses, so public RPCs often answer 429 for a moment. */
+const RATE_LIMIT_WAITS_MS = [700, 1_800];
 
 export class Rpc {
   private readonly fetcher: Fetch;
@@ -27,13 +29,22 @@ export class Rpc {
   /** Several calls in one HTTP request, answered in order. */
   async batch(calls: RpcCall[]): Promise<RpcResult[]> {
     const payload = calls.map((call, id) => ({ jsonrpc: "2.0", id, ...call }));
-    const response = await this.fetcher(this.url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      // The fallback provider rejects a batch of one.
-      body: JSON.stringify(payload.length === 1 ? payload[0] : payload),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    // Some providers reject a batch of one.
+    const request = JSON.stringify(payload.length === 1 ? payload[0] : payload);
+    const send = () =>
+      this.fetcher(this.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: request,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    let response = await send();
+    for (const wait of RATE_LIMIT_WAITS_MS) {
+      if (response.status !== 429) break;
+      await response.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      response = await send();
+    }
     if (!response.ok) {
       await response.body?.cancel();
       throw new Error(`RPC ${response.status}`);

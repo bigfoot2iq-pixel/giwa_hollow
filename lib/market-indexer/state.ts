@@ -71,8 +71,11 @@ export interface CollectionMeta {
 
 export type PendingSale = [time: number, collection: string, currency: string, price: string];
 
+/** Raise to make the indexer drop its saved state and replay the chain. */
+export const STATE_VERSION = 2;
+
 export interface Meta {
-  v: 1;
+  v: number;
   /** Last block applied. */
   cursor: number;
   /** Block range of the next backfill request. */
@@ -104,7 +107,7 @@ export interface Meta {
 
 export function createMeta(deployBlock: number, chunk: number): Meta {
   return {
-    v: 1,
+    v: STATE_VERSION,
     cursor: deployBlock - 1,
     chunk,
     live: false,
