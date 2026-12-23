@@ -67,6 +67,8 @@
     // Points also need the SUPABASE_SERVICE_ROLE_KEY secret. INDEXER_RPC_URLS
     // (comma-separated, may hold a private key, so set it as a secret) is
     // optional; the public GIWA endpoints are the fallback.
+    // The indexer owns points: page views no longer trigger log scans.
+    "MARKET_INDEXER_ENABLED": "1",
     "INDEXER_MARKETPLACE_ADDRESS": "0x8874c7aAb39f4c06C9B5C6489341B52BBF988058",
     "INDEXER_DEPLOY_BLOCK": "41844994",
     "INDEXER_LAUNCHPAD_ADDRESS": "0x511082932f7182Fd3676f9Cf9742A5bF083B50BD",
