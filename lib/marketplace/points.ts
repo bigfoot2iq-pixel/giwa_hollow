@@ -10,9 +10,10 @@
  * Pure apart from zod so the node test runner can load it directly.
  */
 import { z } from "zod";
+import type { PointsIngestEvent } from "./snapshot.ts";
 
 export const MARKETPLACE_POINTS_MIGRATION =
-  "supabase/migrations/20261220_marketplace_points.sql";
+  "migrations/0001_init.sql";
 
 export const POINT_SCOPES_TABLE = "marketplace_point_scopes";
 export const POINT_RULES_TABLE = "marketplace_point_rules";
@@ -426,6 +427,24 @@ export function resolvePointAward(
     wallet,
     points: rule.points,
     ruleId: rule.id ?? null,
+  };
+}
+
+/** An event and the award it resolved to, before interval checks. */
+export type AwardCandidate = { event: AwardableEvent; award: ResolvedPointAward };
+
+/** The indexer's wire format for one resolved award. */
+export function toIngestEvent({ event, award }: AwardCandidate): PointsIngestEvent {
+  return {
+    event_key: event.eventKey,
+    scope: award.scope,
+    activity: award.activity,
+    wallet: award.wallet,
+    collection: event.collection.toLowerCase(),
+    token_id: event.tokenId !== undefined && event.tokenId !== null ? String(event.tokenId) : null,
+    tx_hash: event.txHash ?? event.eventKey.split(":")[0],
+    block_number: Number(event.blockNumber ?? 0),
+    timestamp: event.timestamp,
   };
 }
 

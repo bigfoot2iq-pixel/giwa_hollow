@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
-import type { LaunchpadRequestStatus as RequestStatus } from "@/lib/supabase";
+import type { LaunchpadRequestStatus as RequestStatus } from "@/lib/db";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

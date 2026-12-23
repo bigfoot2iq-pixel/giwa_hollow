@@ -24,6 +24,7 @@ import {
   prepareManifest,
   type CollectionManifest,
 } from "../manifest";
+import { sameAddress } from "../format";
 import { decodeDataJson, fillTemplate, parseTokenJson, resolveMediaUrl } from "../metadata";
 import { fetchMintedTokenIds, fetchMintedTokenIdsPage, type MintedTokenIdsPage } from "../activity";
 import { useCachedValue } from "../persistence";
@@ -37,6 +38,7 @@ import {
   type StatsCache,
 } from "../stats-cache";
 import type { MarketCollection, TokenMeta } from "../types";
+import { fromSnapshot, marketFor, pollDirect, pollEvery } from "./snapshot";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
 
@@ -592,7 +594,7 @@ export function useOwnedTokens(
   return useQuery({
     queryKey: ["market", "owned", owner?.toLowerCase(), key],
     enabled: (options.enabled ?? true) && Boolean(client && owner && collections?.length),
-    refetchInterval: 30_000,
+    refetchInterval: pollDirect(30_000),
     staleTime: 10_000,
     queryFn: async (): Promise<{ collection: MarketCollection; tokenId: bigint }[]> => {
       const list = collections!;
@@ -634,64 +636,86 @@ export function collectionStatsQuery(
   return queryOptions({
     queryKey: ["market", "stats", collection?.address.toLowerCase(), currencies.join(",")],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && currencies.length > 0,
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(30_000, 30_000),
     staleTime: 15_000,
     placeholderData: placeholder ? hydrateStats(placeholder) : undefined,
     queryFn: async (): Promise<CollectionStats> => {
       const c = collection!;
-      const explorerDetails = async (): Promise<{ owners?: number; supply?: number }> => {
-        if (MARKETPLACE_INDEXER !== "blockscout") return {};
-        try {
-          const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${c.address}`, {
-            signal: AbortSignal.timeout(8_000),
-          });
-          if (!response.ok) return {};
-          const body = (await response.json()) as { holders_count?: string; total_supply?: string };
+      const stats = await fromSnapshot(
+        async () => {
+          const row = (await marketFor(c.address))?.collections.find((s) => sameAddress(s.address as Address, c.address));
+          if (!row) return undefined;
           return {
-            owners: body.holders_count ? Number(body.holders_count) : undefined,
-            supply: body.total_supply ? Number(body.total_supply) : undefined,
+            sales: row.sales,
+            volumeByCurrency: new Map(
+              currencies.map((currency) => [currency.toLowerCase(), BigInt(row.volume[currency.toLowerCase()] ?? "0")]),
+            ),
+            supply: row.supply ?? c.meta.supply,
+            owners: row.owners,
           };
-        } catch {
-          return {};
-        }
-      };
-
-      const [results, explorer] = await Promise.all([
-        client!.multicall({
-          allowFailure: true,
-          // Mixed ABIs in one batch; results are narrowed by position below.
-          contracts: [
-            { address: MARKET, abi: AriwaMarketplaceABI, functionName: "salesCount", args: [c.address] },
-            { address: c.address, abi: ERC721_ABI, functionName: "totalSupply" },
-            ...currencies.map((currency) => ({
-              address: MARKET,
-              abi: AriwaMarketplaceABI,
-              functionName: "volume" as const,
-              args: [c.address, currency] as const,
-            })),
-          ] as never,
-        }) as Promise<{ status: "success" | "failure"; result?: unknown }[]>,
-        explorerDetails(),
-      ]);
-      const volumeByCurrency = new Map<string, bigint>();
-      currencies.forEach((currency, i) => {
-        const r = results[2 + i];
-        volumeByCurrency.set(currency.toLowerCase(), r.status === "success" ? (r.result as bigint) : 0n);
-      });
-
-      const stats: CollectionStats = {
-        sales: results[0].status === "success" ? Number(results[0].result as bigint) : 0,
-        volumeByCurrency,
-        supply:
-          results[1].status === "success"
-            ? Number(results[1].result as bigint)
-            : explorer.supply ?? c.meta.supply,
-        owners: explorer.owners,
-      };
+        },
+        () => readCollectionStats(client!, c, currencies),
+      );
       storeStats(c.address, stats);
       return stats;
     },
   });
+}
+
+async function readCollectionStats(
+  client: PublicClient,
+  c: MarketCollection,
+  currencies: Address[],
+): Promise<CollectionStats> {
+  const explorerDetails = async (): Promise<{ owners?: number; supply?: number }> => {
+    if (MARKETPLACE_INDEXER !== "blockscout") return {};
+    try {
+      const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${c.address}`, {
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!response.ok) return {};
+      const body = (await response.json()) as { holders_count?: string; total_supply?: string };
+      return {
+        owners: body.holders_count ? Number(body.holders_count) : undefined,
+        supply: body.total_supply ? Number(body.total_supply) : undefined,
+      };
+    } catch {
+      return {};
+    }
+  };
+
+  const [results, explorer] = await Promise.all([
+    client.multicall({
+      allowFailure: true,
+      // Mixed ABIs in one batch; results are narrowed by position below.
+      contracts: [
+        { address: MARKET, abi: AriwaMarketplaceABI, functionName: "salesCount", args: [c.address] },
+        { address: c.address, abi: ERC721_ABI, functionName: "totalSupply" },
+        ...currencies.map((currency) => ({
+          address: MARKET,
+          abi: AriwaMarketplaceABI,
+          functionName: "volume" as const,
+          args: [c.address, currency] as const,
+        })),
+      ] as never,
+    }) as Promise<{ status: "success" | "failure"; result?: unknown }[]>,
+    explorerDetails(),
+  ]);
+  const volumeByCurrency = new Map<string, bigint>();
+  currencies.forEach((currency, i) => {
+    const r = results[2 + i];
+    volumeByCurrency.set(currency.toLowerCase(), r.status === "success" ? (r.result as bigint) : 0n);
+  });
+
+  return {
+    sales: results[0].status === "success" ? Number(results[0].result as bigint) : 0,
+    volumeByCurrency,
+    supply:
+      results[1].status === "success"
+        ? Number(results[1].result as bigint)
+        : explorer.supply ?? c.meta.supply,
+    owners: explorer.owners,
+  };
 }
 
 /** On-chain volume/sales plus supply and owner counts. */

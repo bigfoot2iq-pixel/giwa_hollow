@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAddress } from 'viem';
-import { createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/db/server';
 import { findGameUser } from '@/lib/utils/gameUsersServer';
-import type { ScoreUpdateResponse } from '@/lib/supabase/types';
+import type { ScoreUpdateResponse } from '@/lib/db/types';
 import { CACHE } from '@/lib/utils/cache';
 
 export async function POST(request: NextRequest) {
@@ -36,17 +36,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Resolve the stored wallet value: the SQL function matches
     // wallet_address case-sensitively.
-    const user = await findGameUser(supabase, walletAddress);
+    const user = await findGameUser(db, walletAddress);
     if (!user) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
     // Call the database function to update score
-    const { data, error } = await supabase
+    const { data, error } = await db
       .rpc('litvm_raffle_update_game_score', {
         user_wallet: user.wallet_address,
         new_score: score
@@ -107,8 +107,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const supabase = await createServiceClient();
-    const user = await findGameUser(supabase, walletAddress);
+    const db = await createServiceClient();
+    const user = await findGameUser(db, walletAddress);
     const gameScore = user?.game_score || 0;
 
     return NextResponse.json(

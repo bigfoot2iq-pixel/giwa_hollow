@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
  *
  * The admin wallet signature is verified once here; the resulting HMAC token
  * authenticates the 2,222 image uploads and the metadata batches without a
- * Supabase lookup per file.
+ * database lookup per file.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireAdmin(request);

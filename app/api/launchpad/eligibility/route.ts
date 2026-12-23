@@ -6,7 +6,7 @@ import {
   isAddress,
   parseUnits,
 } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { HOLDER_CHAINS, getHolderChainRpcUrl } from "@/lib/launchpad/chains";
 import {
   HOLDER_REQUIREMENTS_CONFIG_KEY,
@@ -28,7 +28,7 @@ interface ChainResult {
 
 // Every connected visitor calls this route, but the requirements only change
 // when an admin edits them. Keep the parsed config per isolate for a short
-// while so most calls skip the Supabase round trip (and its CPU cost).
+// while so most calls skip the database round trip (and its CPU cost).
 const REQUIREMENTS_TTL_MS = 60_000;
 let requirementsCache: {
   value: HolderRequirement[];
@@ -43,8 +43,8 @@ async function loadHolderRequirements(): Promise<HolderRequirement[] | null> {
     return requirementsCache.value;
   }
 
-  const supabase = await createServiceClient();
-  const { data, error } = await supabase
+  const db = await createServiceClient();
+  const { data, error } = await db
     .from("litvm_raffle_config")
     .select("value")
     .eq("key", HOLDER_REQUIREMENTS_CONFIG_KEY)

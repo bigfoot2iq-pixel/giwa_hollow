@@ -42,7 +42,7 @@ export function cacheControl(policy: CachePolicy): string {
 export const CACHE = {
   /** Holder list: walks the explorer, by far the most expensive read we serve. */
   holders: cacheControl({ browser: 60, cdn: 300, swr: 600 }),
-  /** Game leaderboard: a single Postgres RPC, polled from the leaderboard tab. */
+  /** Game leaderboard: a single database operation, polled from the leaderboard tab. */
   leaderboard: cacheControl({ browser: 30, cdn: 60, swr: 300 }),
   /** Marketplace points leaderboard: one aggregated ledger query, polled like the game table. */
   pointsLeaderboard: cacheControl({ browser: 30, cdn: 60, swr: 300 }),
@@ -72,7 +72,7 @@ export const CACHE = {
    * A wallet's own game/profile reads. Private and short-lived: the wallet is
    * in the URL, but these rows change as soon as the player registers, opens a
    * session, or submits a score. The browser cache absorbs the repeat mounts
-   * that dominated Supabase egress.
+   * that dominated database traffic.
    */
   walletProfile: cacheControl({ browser: 15, cdn: 0, private: true }),
   /**
@@ -88,10 +88,9 @@ export const CACHE = {
   walletNfts: cacheControl({ browser: 10, cdn: 0, private: true }),
   /**
    * A wallet's entry count for one raffle. This was the only read route serving
-   * no Cache-Control at all, so every mount of RaffleEntryForm reached Postgres
-   * — at ~200k requests/day it was the single largest consumer of the Supabase
-   * egress allowance, despite a 36-byte body (a PostgREST response costs ~1.2 KB
-   * in headers no matter how small the row).
+   * no Cache-Control at all, so every mount of RaffleEntryForm reached the database
+   * — at ~200k requests/day it was the single largest source of
+   * database traffic.
    *
    * Private, like adminAccess: the wallet is already in the URL so a shared
    * cache would key correctly, but with one entry per wallet the edge hit rate

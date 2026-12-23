@@ -97,7 +97,7 @@ function NftCardInner({
         className,
       )}
     >
-      <Link href={itemHref(collection, tokenId)} className="relative block aspect-square overflow-hidden" aria-label={name}>
+      <Link prefetch={false} href={itemHref(collection, tokenId)} className="relative block aspect-square overflow-hidden" aria-label={name}>
         <NftImage
           sources={[thumbnail, meta?.image]}
           alt={name}
@@ -134,7 +134,7 @@ function NftCardInner({
       )}
 
       <div className={cn("flex flex-1 flex-col px-3.5 pt-3", compact ? "pb-3" : "pb-3.5")}>
-        <Link href={itemHref(collection, tokenId)} className="truncate font-header text-[13px] font-extrabold tracking-[-0.02em] text-ink hover:text-iris-deep">
+        <Link prefetch={false} href={itemHref(collection, tokenId)} className="truncate font-header text-[13px] font-extrabold tracking-[-0.02em] text-ink hover:text-iris-deep">
           {name}
         </Link>
         <div className="mt-2 flex min-h-[22px] items-center justify-between gap-2">

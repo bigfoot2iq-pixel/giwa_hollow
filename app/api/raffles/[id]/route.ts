@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { getRaffleStatus } from "@/lib/utils/raffles";
 import { getOnChainRaffleState } from "@/lib/utils/chain";
 import { syncRaffleEntriesFromChain } from "@/lib/raffles/sync-entries";
@@ -14,13 +14,13 @@ export async function GET(
   try {
     const { id } = await params;
     
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Check if id is a UUID or a slug
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
 
-    let query = supabase
+    let query = db
       .from("litvm_raffle_raffles")
       .select("*");
 
@@ -50,9 +50,9 @@ export async function GET(
     // Sync never throws; the chain read is wrapped so a slow RPC can't reject the
     // batch (it falls back to date-derived status, exactly as before).
     const [, winnersResult, prizesResult, chainStatus] = await Promise.all([
-      syncRaffleEntriesFromChain(supabase, raffle),
-      supabase.from("litvm_raffle_winners").select("*").eq("raffle_id", raffle.id),
-      supabase
+      syncRaffleEntriesFromChain(db, raffle),
+      db.from("litvm_raffle_winners").select("*").eq("raffle_id", raffle.id),
+      db
         .from("litvm_raffle_prizes")
         .select("*")
         .eq("raffle_id", raffle.id)
@@ -70,7 +70,7 @@ export async function GET(
 
     // Entries count runs after the reconcile so direct-contract entrants are
     // included in the participant/entry totals.
-    const { data: entriesData, count: participantsCount } = await supabase
+    const { data: entriesData, count: participantsCount } = await db
       .from("litvm_raffle_entries")
       .select("entry_count", { count: "exact" })
       .eq("raffle_id", raffle.id);

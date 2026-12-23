@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import {
   MARKETPLACE_REQUESTS_MIGRATION,
@@ -19,8 +19,8 @@ export async function GET(request: NextRequest) {
     }
 
     const status = request.nextUrl.searchParams.get("status");
-    const supabase = await createServiceClient();
-    let query = supabase
+    const db = await createServiceClient();
+    let query = db
       .from(MARKETPLACE_REQUESTS_TABLE)
       .select("*")
       .order("created_at", { ascending: false })
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     if (error) {
       // Keep the admin tab usable before the migration is applied and point
       // at the file to run instead of failing every load.
-      if (isMissingTableError(error, responseStatus)) {
+      if (isMissingTableError(error)) {
         return NextResponse.json(
           { requests: [], setupRequired: true, migration: MARKETPLACE_REQUESTS_MIGRATION },
           { headers: NO_STORE },

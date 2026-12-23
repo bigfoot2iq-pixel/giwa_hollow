@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { contracts, giwaSepolia } from "@/lib/contracts";
 import { getOnChainRaffleMeta, ZERO_ADDRESS } from "@/lib/utils/chain";
@@ -101,7 +101,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const { searchParams } = new URL(request.url);
 
     // scope splits platform (owner) raffles from community (user-created) raffles.
@@ -116,14 +116,14 @@ export async function GET(request: NextRequest) {
     const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
 
     // Stats and the raffle page are independent reads; overlapping them removes
-    // one Supabase round-trip from every admin dashboard load.
+    // one database round-trip from every admin dashboard load.
     const [{ data, error }, { data: stats }] = await Promise.all([
-      supabase
+      db
         .from("litvm_raffle_raffles")
         .select("*")
         .order("created_at", { ascending: false })
         .limit(500),
-      supabase.rpc("litvm_raffle_get_admin_stats"),
+      db.rpc("litvm_raffle_get_admin_stats"),
     ]);
 
     if (error) {
@@ -157,14 +157,14 @@ export async function GET(request: NextRequest) {
     const prizeTypesByRaffle = new Map<string, string[]>();
 
     if (raffleIds.length > 0) {
-      // Counted in the database: tallying rows in JS stopped at PostgREST's
+      // Counted in the database: tallying rows in JS stopped at the old API's
       // 1000-row cap, so a full 10,000-entrant raffle showed as 1,000 here.
       // Both reads only depend on raffleIds, so run them together.
       const [countsResult, prizesResult] = await Promise.all([
-        supabase.rpc("litvm_raffle_entry_counts", {
+        db.rpc("litvm_raffle_entry_counts", {
           p_raffle_ids: raffleIds,
         }),
-        supabase
+        db
           .from("litvm_raffle_prizes")
           .select("raffle_id, prize_type")
           .in("raffle_id", raffleIds),

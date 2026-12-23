@@ -6,7 +6,7 @@ import { isAddress } from "viem";
 import { z } from "zod";
 
 export const MARKETPLACE_REQUESTS_TABLE = "marketplace_collection_requests";
-export const MARKETPLACE_REQUESTS_MIGRATION = "supabase/migrations/20261120_marketplace_requests.sql";
+export const MARKETPLACE_REQUESTS_MIGRATION = "migrations/0001_init.sql";
 
 export const REQUEST_STATUSES = ["pending", "reviewing", "approved", "rejected", "launched"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];

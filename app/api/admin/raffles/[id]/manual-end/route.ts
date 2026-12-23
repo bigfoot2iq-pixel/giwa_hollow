@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { RobinhoodRafflesABI, contracts, giwaSepolia } from "@/lib/contracts";
 import { createPublicClient, createWalletClient, getAddress, http, parseEventLogs } from "viem";
@@ -33,13 +33,13 @@ export async function POST(
       }
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Check if id is a UUID or a slug
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
 
-    let raffleQuery = supabase
+    let raffleQuery = db
       .from("litvm_raffle_raffles")
       .select("*");
 
@@ -123,7 +123,7 @@ export async function POST(
 
     // Store winners in database
     if (winners.length > 0) {
-      const { data: prizes } = await supabase
+      const { data: prizes } = await db
         .from("litvm_raffle_prizes")
         .select("*")
         .eq("raffle_id", raffle.id)
@@ -137,7 +137,7 @@ export async function POST(
         distribution_tx_hash: txHash,
       }));
 
-      const { error: winnerError } = await supabase.from("litvm_raffle_winners").insert(winnerInserts);
+      const { error: winnerError } = await db.from("litvm_raffle_winners").insert(winnerInserts);
       if (winnerError) {
         console.error("Error inserting winners:", winnerError);
       }
@@ -145,7 +145,7 @@ export async function POST(
 
     // Log admin action
     const adminWallet = request.headers.get("x-admin-wallet") || "unknown";
-    await supabase.from("litvm_raffle_admin_logs").insert({
+    await db.from("litvm_raffle_admin_logs").insert({
       admin_wallet: adminWallet,
       action: "manual_end_raffle",
       details: {

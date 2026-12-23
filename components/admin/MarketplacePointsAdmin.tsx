@@ -324,8 +324,8 @@ export function MarketplacePointsAdmin() {
 
       {setupRequired && (
         <div className="border-b border-warning/20 bg-warning/[0.06] px-6 py-3 text-[12px] text-warning-ink">
-          The points tables are not set up yet. Run <code className="font-mono">{setupRequired}</code> in
-          the Supabase SQL editor.
+          The points tables are not set up yet. Apply <code className="font-mono">{setupRequired}</code> with{" "}
+          <code className="font-mono">npm run db:migrate</code>.
         </div>
       )}
       {error && (

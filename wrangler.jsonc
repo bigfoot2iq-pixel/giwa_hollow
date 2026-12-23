@@ -23,6 +23,15 @@
       "service": "giwa-hollow"
     }
   ],
+  "d1_databases": [
+    {
+      // The app database (lib/db). Separate from the other databases on this
+      // account; schema in migrations/, applied with `npm run db:migrate`.
+      "binding": "DB",
+      "database_name": "ariwa",
+      "database_id": "7c0afe78-f3ce-4d58-bbe1-da2b09f2a36a"
+    }
+  ],
   "r2_buckets": [
     {
       // OpenNext incremental cache (see open-next.config.ts). Holds the
@@ -42,12 +51,39 @@
     {
       // Public IPFS media mirror (lib/media). Served to browsers through the
       // bucket's custom domain (NEXT_PUBLIC_MEDIA_URL, e.g. media.ariwa.xyz),
-      // which does not run the Worker; the Worker only writes misses here via
-      // /media/ipfs/*. Holds content-addressed (immutable) public files only.
+      // which does not run the Worker; the Worker writes misses here via
+      // /media/ipfs/*, profile pictures under avatars/ and snapshots under market/.
       "binding": "MEDIA_BUCKET",
       "bucket_name": "ariwa-media"
     }
   ],
+  // Marketplace indexer (lib/market-indexer): one object that follows the chain
+  // and writes the public JSON snapshots under market/v1/ in MEDIA_BUCKET.
+  "durable_objects": {
+    "bindings": [{ "name": "MARKET_INDEXER", "class_name": "MarketIndexer" }]
+  },
+  "migrations": [
+    // SQLite-backed: the only kind available on the free plan.
+    { "tag": "market-indexer-v1", "new_sqlite_classes": ["MarketIndexer"] }
+  ],
+  "triggers": {
+    // The indexer schedules itself; this only starts it, or restarts it.
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    // Public values for the indexer, which runs outside Next.js and so cannot
+    // see the NEXT_PUBLIC_* values inlined at build time. Keep them equal.
+    // INDEXER_RPC_URLS (comma-separated, may hold a private key, so set it as a
+    // secret) is optional; the public GIWA endpoints are the fallback.
+    // The indexer owns points: page views no longer trigger log scans.
+    "MARKET_INDEXER_ENABLED": "1",
+    "INDEXER_MARKETPLACE_ADDRESS": "0x8874c7aAb39f4c06C9B5C6489341B52BBF988058",
+    "INDEXER_DEPLOY_BLOCK": "41844994",
+    "INDEXER_LAUNCHPAD_ADDRESS": "0x511082932f7182Fd3676f9Cf9742A5bF083B50BD",
+    "INDEXER_ARIWA_TOKEN_ADDRESS": "0x50B641f66f6877D62Ee1Ed5A1DC7F5c3DFCD73fE",
+    "INDEXER_SWAP_POOL_ADDRESS": "0x595f49080d3fC9d6F79Fb185aAA9deEde2ab26A2",
+    "INDEXER_EXPLORER_URL": "https://sepolia-explorer.giwa.io"
+  },
   "images": {
     // Backs next/image optimization (/_next/image).
     "binding": "IMAGES"

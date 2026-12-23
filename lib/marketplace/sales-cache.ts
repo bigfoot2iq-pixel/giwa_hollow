@@ -21,6 +21,8 @@ export interface CachedSale {
   p: string;
   /** Lower-case currency address. */
   cur: string;
+  /** Sales folded into this row, when more than one. */
+  n?: number;
 }
 
 /** localStorage key for one lookback tier ("all" for the full history). */
@@ -29,7 +31,7 @@ export function salesCacheKey(lookbackSeconds: number | null): string {
 }
 
 /** The sales worth persisting, in the smallest useful shape. */
-export function serializeSales(items: readonly ActivityItem[]): CachedSale[] {
+export function serializeSales(items: readonly (ActivityItem & { count?: number })[]): CachedSale[] {
   const out: CachedSale[] = [];
   for (const item of items) {
     if (item.kind !== "sale" || item.price === undefined || !item.currency) continue;
@@ -38,6 +40,7 @@ export function serializeSales(items: readonly ActivityItem[]): CachedSale[] {
       t: item.timestamp,
       p: item.price.toString(),
       cur: item.currency.toLowerCase(),
+      ...(item.count !== undefined && item.count !== 1 ? { n: item.count } : {}),
     });
   }
   return out;
@@ -48,8 +51,8 @@ export function serializeSales(items: readonly ActivityItem[]): CachedSale[] {
  * are real; the rest are placeholders, so cached rows must never be treated as
  * the latest activity feed.
  */
-export function deserializeSales(rows: readonly CachedSale[]): ActivityItem[] {
-  const out: ActivityItem[] = [];
+export function deserializeSales(rows: readonly CachedSale[]): (ActivityItem & { count?: number })[] {
+  const out: (ActivityItem & { count?: number })[] = [];
   rows.forEach((row, index) => {
     if (typeof row?.c !== "string" || typeof row?.p !== "string" || typeof row?.cur !== "string") return;
     if (typeof row.t !== "number" || !Number.isFinite(row.t)) return;
@@ -70,6 +73,7 @@ export function deserializeSales(rows: readonly CachedSale[]): ActivityItem[] {
       blockNumber: 0n,
       logIndex: 0,
       timestamp: row.t,
+      ...(typeof row.n === "number" && Number.isFinite(row.n) ? { count: row.n } : {}),
     });
   });
   return out;

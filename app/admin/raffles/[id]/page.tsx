@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useAccount, useSignMessage } from "wagmi";
 import { format } from "date-fns";
 import Link from "@/components/ui/link";
-import type { Raffle, RaffleStatus } from "@/lib/supabase";
+import type { Raffle, RaffleStatus } from "@/lib/db";
 import { getRaffleStatus } from "@/lib/utils/raffles";
 import { fromTokenUnits } from "@/lib/utils/erc20";
 import { formatCompactNumber } from "@/lib/utils/format";

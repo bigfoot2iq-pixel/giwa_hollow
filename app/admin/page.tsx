@@ -5,7 +5,7 @@ import Link from "@/components/ui/link";
 import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import { parseEther, formatEther } from "viem";
 import { format } from "date-fns";
-import type { Raffle } from "@/lib/supabase";
+import type { Raffle } from "@/lib/db";
 import {
   useClaimCooldown,
   useClaimAmount,

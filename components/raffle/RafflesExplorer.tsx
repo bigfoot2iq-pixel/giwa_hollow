@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Ticket } from "lucide-react";
 import { RaffleCard, type CardPrize } from "./RaffleCard";
-import type { PrizeType, Raffle, RaffleStatus } from "@/lib/supabase";
+import type { PrizeType, Raffle, RaffleStatus } from "@/lib/db";
 import { formatCompactNumber } from "@/lib/utils/format";
 
 const statusFilters: { label: string; value: RaffleStatus | "all" }[] = [

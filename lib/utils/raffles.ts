@@ -1,4 +1,4 @@
-import type { RaffleStatus } from "@/lib/supabase";
+import type { RaffleStatus } from "@/lib/db";
 
 /**
  * Determine raffle status. If chainStatus is provided (from on-chain state),

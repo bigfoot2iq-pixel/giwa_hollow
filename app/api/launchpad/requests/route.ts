@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { z } from "zod";
 import { normalizeHttpUrl } from "@/lib/launchpad/url";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import {
   isMissingTableError,
   LAUNCHPAD_REQUESTS_MIGRATION,
   LAUNCHPAD_REQUESTS_TABLE,
-} from "@/lib/supabase/errors";
+} from "@/lib/db/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -148,8 +148,8 @@ export async function POST(request: NextRequest) {
 
     lastSubmissionByIp.set(ip, Date.now());
 
-    const supabase = await createServiceClient();
-    const { data: inserted, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data: inserted, error, status } = await db
       .from("litvm_launchpad_requests")
       .insert({
         collection_name: data.collection_name,
@@ -173,9 +173,9 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         console.warn(
-          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} in the Supabase SQL editor`
+          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} (npm run db:migrate)`
         );
         return NextResponse.json(
           {

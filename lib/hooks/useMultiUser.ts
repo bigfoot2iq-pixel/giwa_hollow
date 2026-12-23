@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAccount, useSignMessage } from 'wagmi';
-import { TheAriwaUser, UserRegistrationData } from '@/lib/supabase/types';
+import { TheAriwaUser, UserRegistrationData } from '@/lib/db/types';
 import { getUserByWallet, updateUserRegistration } from '@/lib/utils/user';
 import { buildProfileUpdateMessage } from '@/lib/utils/profileAuth';
 import { clearXAuthSession } from '@/lib/utils/x-auth';

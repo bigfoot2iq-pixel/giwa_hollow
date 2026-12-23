@@ -2,9 +2,9 @@ import { randomBytes } from "crypto";
 import { createPublicClient, createWalletClient, getAddress, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { RobinhoodRafflesABI, contracts, giwaSepolia } from "@/lib/contracts";
-import type { createServiceClient } from "@/lib/supabase/server";
+import type { createServiceClient } from "@/lib/db/server";
 import { syncRaffleEntriesFromChain } from "@/lib/raffles/sync-entries";
-import { selectAllPaged } from "@/lib/supabase/paginate";
+import { selectAllPaged } from "@/lib/db/paginate";
 
 type ServiceClient = Awaited<ReturnType<typeof createServiceClient>>;
 
@@ -58,11 +58,11 @@ function getClients() {
 }
 
 async function countRows(
-  supabase: ServiceClient,
+  db: ServiceClient,
   table: "litvm_raffle_entries" | "litvm_raffle_prizes" | "litvm_raffle_winners",
   raffleId: string
 ): Promise<number> {
-  const { count, error } = await supabase
+  const { count, error } = await db
     .from(table)
     .select("id", { count: "exact", head: true })
     .eq("raffle_id", raffleId);
@@ -74,7 +74,7 @@ async function countRows(
 }
 
 async function persistWinners(
-  supabase: ServiceClient,
+  db: ServiceClient,
   raffleId: string,
   winners: string[],
   /** Null when recovered from chain state, where the end tx is no longer known. */
@@ -82,7 +82,7 @@ async function persistWinners(
 ): Promise<void> {
   if (winners.length === 0) return;
 
-  const { data: prizes } = await supabase
+  const { data: prizes } = await db
     .from("litvm_raffle_prizes")
     .select("prize_amount, prize_token_id")
     .eq("raffle_id", raffleId)
@@ -96,14 +96,14 @@ async function persistWinners(
     distribution_tx_hash: txHash,
   }));
 
-  const { error } = await supabase.from("litvm_raffle_winners").insert(rows);
+  const { error } = await db.from("litvm_raffle_winners").insert(rows);
   if (error) {
     console.error(`Error inserting winners for raffle ${raffleId}:`, error);
     return;
   }
 
   for (const wallet of winners) {
-    const { error: incErr } = await supabase.rpc("litvm_raffle_increment_user_wins", {
+    const { error: incErr } = await db.rpc("litvm_raffle_increment_user_wins", {
       p_wallet: wallet.toLowerCase(),
     });
     if (incErr) console.error(`Error incrementing wins for ${wallet}:`, incErr);
@@ -125,7 +125,7 @@ async function persistWinners(
  * without an explorer link, which beats rendering nothing.
  */
 async function recoverMissingWinners(
-  supabase: ServiceClient,
+  db: ServiceClient,
   publicClient: ReturnType<typeof getClients>["publicClient"],
   raffleContract: `0x${string}`,
   raffle: { id: string; chain_raffle_id: number | null; title: string },
@@ -134,7 +134,7 @@ async function recoverMissingWinners(
   const chainId = raffle.chain_raffle_id;
   if (!chainId) return;
 
-  const existing = await countRows(supabase, "litvm_raffle_winners", raffle.id);
+  const existing = await countRows(db, "litvm_raffle_winners", raffle.id);
   if (existing > 0) return;
 
   const winners = (await publicClient.readContract({
@@ -147,7 +147,7 @@ async function recoverMissingWinners(
   // A raffle that ended with no entrants has no winners by design; nothing to do.
   if (winners.length === 0) return;
 
-  await persistWinners(supabase, raffle.id, winners, null);
+  await persistWinners(db, raffle.id, winners, null);
   summary.ended.push({
     raffleId: raffle.id,
     chainRaffleId: chainId,
@@ -167,7 +167,7 @@ async function recoverMissingWinners(
  * never double-sends endRaffle. Settlement is processed sequentially because the
  * watchdog wallet is a single EOA — parallel writes would collide on the nonce.
  */
-export async function processExpiredRaffles(supabase: ServiceClient): Promise<SettleSummary> {
+export async function processExpiredRaffles(db: ServiceClient): Promise<SettleSummary> {
   const summary: SettleSummary = { activated: [], ended: [], skipped: [], errors: [] };
   const { publicClient, walletClient, raffleContract } = getClients();
   const nowIso = new Date().toISOString();
@@ -183,7 +183,7 @@ export async function processExpiredRaffles(supabase: ServiceClient): Promise<Se
       .then((s) => Number(s));
 
   // ---- Activate raffles whose window has opened but are still CREATED on-chain ----
-  const { data: toStart, error: startErr } = await supabase
+  const { data: toStart, error: startErr } = await db
     .from("litvm_raffle_raffles")
     .select("id, chain_raffle_id, title")
     .lte("start_date", nowIso)
@@ -218,7 +218,7 @@ export async function processExpiredRaffles(supabase: ServiceClient): Promise<Se
   }
 
   // ---- End raffles past end_date (or full) that are still ACTIVE on-chain ----
-  const { data: started, error: endErr } = await supabase
+  const { data: started, error: endErr } = await db
     .from("litvm_raffle_raffles")
     .select(
       "id, chain_raffle_id, title, end_date, max_participants, tokens_required, max_entries_per_user"
@@ -239,7 +239,7 @@ export async function processExpiredRaffles(supabase: ServiceClient): Promise<Se
         // Already settled on-chain. Normally a no-op, but confirm the outcome
         // actually reached the DB before writing this raffle off for good.
         if (state === RAFFLE_STATE.COMPLETED) {
-          await recoverMissingWinners(supabase, publicClient, raffleContract, raffle, summary);
+          await recoverMissingWinners(db, publicClient, raffleContract, raffle, summary);
         }
         continue;
       }
@@ -247,24 +247,23 @@ export async function processExpiredRaffles(supabase: ServiceClient): Promise<Se
       // The draw is built from the DB, so reconcile against EntrySubmitted logs
       // first — otherwise anyone who joined by calling the contract directly is
       // excluded from endRaffle. Forced: a throttled read here loses entrants.
-      await syncRaffleEntriesFromChain(supabase, raffle, { force: true });
+      await syncRaffleEntriesFromChain(db, raffle, { force: true });
 
-      const participantCount = await countRows(supabase, "litvm_raffle_entries", raffle.id);
+      const participantCount = await countRows(db, "litvm_raffle_entries", raffle.id);
       const isPastEnd = new Date() >= new Date(raffle.end_date);
       const isFull = participantCount >= raffle.max_participants;
       if (!isPastEnd && !isFull) continue; // not time to end yet
 
-      const prizeCount = await countRows(supabase, "litvm_raffle_prizes", raffle.id);
+      const prizeCount = await countRows(db, "litvm_raffle_prizes", raffle.id);
       if (prizeCount === 0) {
         summary.skipped.push({ raffleId: raffle.id, chainRaffleId: chainId, title: raffle.title, reason: "no prizes configured" });
         continue;
       }
 
-      // Paged: a plain select() stops at PostgREST's 1000-row cap, which would
-      // hand endRaffle a fraction of the entrants and draw winners from it.
+      // Paged, so a large raffle is never read in one oversized response.
       const entries = await selectAllPaged<{ wallet_address: string; entry_count: number }>(
         (from, to) =>
-          supabase
+          db
             .from("litvm_raffle_entries")
             .select("wallet_address, entry_count")
             .eq("raffle_id", raffle.id)
@@ -313,7 +312,7 @@ export async function processExpiredRaffles(supabase: ServiceClient): Promise<Se
         args: [BigInt(chainId)],
       })) as string[];
 
-      await persistWinners(supabase, raffle.id, winners, txHash);
+      await persistWinners(db, raffle.id, winners, txHash);
 
       summary.ended.push({ raffleId: raffle.id, chainRaffleId: chainId, title: raffle.title, txHash, winners: winners.length });
     } catch (err) {

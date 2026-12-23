@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { syncRaffleEntriesFromChain } from "@/lib/raffles/sync-entries";
 
 export const maxDuration = 15;
@@ -42,14 +42,14 @@ export async function GET(
       return NextResponse.json({ error: "Page offset too large" }, { status: 400 });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     
     // Check if id is a UUID or a slug
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
 
     // Verify raffle exists first
-    let raffleQuery = supabase
+    let raffleQuery = db
       .from("litvm_raffle_raffles")
       // `*` rather than an explicit list so a not-yet-applied migration degrades
       // to "sync unthrottled" instead of failing the lookup and 404-ing the page.
@@ -68,10 +68,10 @@ export async function GET(
     }
 
     // Pull in direct-contract entrants before listing. Throttled + non-throwing.
-    await syncRaffleEntriesFromChain(supabase, raffle);
+    await syncRaffleEntriesFromChain(db, raffle);
 
     // Build query with optional wallet filter
-    let query = supabase
+    let query = db
       .from("litvm_raffle_entries")
       .select("wallet_address, entry_count, tx_hash, created_at", { count: "exact" })
       .eq("raffle_id", raffle.id);

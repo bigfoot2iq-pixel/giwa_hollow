@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { CACHE } from "@/lib/utils/cache";
 import {
@@ -28,8 +28,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Config not found" }, { status: 404 });
     }
 
-    const supabase = await createServiceClient();
-    const { data, error } = await supabase
+    const db = await createServiceClient();
+    const { data, error } = await db
       .from("litvm_raffle_config")
       .select("value")
       .eq("key", key)
@@ -80,8 +80,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Value is too large" }, { status: 400 });
     }
 
-    const supabase = await createServiceClient();
-    const { data, error } = await supabase
+    const db = await createServiceClient();
+    const { data, error } = await db
       .from("litvm_raffle_config")
       .upsert(
         { key, value: serialized, updated_at: new Date().toISOString() },

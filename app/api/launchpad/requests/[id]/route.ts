@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import {
   isMissingTableError,
   LAUNCHPAD_REQUESTS_MIGRATION,
   LAUNCHPAD_REQUESTS_TABLE,
-} from "@/lib/supabase/errors";
+} from "@/lib/db/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -25,19 +25,19 @@ export async function GET(
       );
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     // Only expose fields that are safe to show to whoever holds the reference
     // ID. Admin notes and contact details stay private to the admin dashboard.
-    const { data, error, status } = await supabase
+    const { data, error, status } = await db
       .from("litvm_launchpad_requests")
       .select("id, collection_name, symbol, status, created_at, updated_at")
       .eq("id", id.toLowerCase())
       .maybeSingle();
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         console.warn(
-          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} in the Supabase SQL editor`
+          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} (npm run db:migrate)`
         );
         return NextResponse.json(
           { error: "Request tracking is temporarily unavailable" },

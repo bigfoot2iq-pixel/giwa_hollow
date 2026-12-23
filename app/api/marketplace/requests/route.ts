@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { checkRateLimit } from "@/lib/utils/rateLimit";
 import {
   MARKETPLACE_REQUESTS_MIGRATION,
@@ -16,7 +16,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function unavailable() {
   console.warn(
-    `[marketplace] table "${MARKETPLACE_REQUESTS_TABLE}" is missing - apply ${MARKETPLACE_REQUESTS_MIGRATION} in the Supabase SQL editor`,
+    `[marketplace] table "${MARKETPLACE_REQUESTS_TABLE}" is missing - apply ${MARKETPLACE_REQUESTS_MIGRATION} (npm run db:migrate)`,
   );
   return NextResponse.json(
     { error: "Listing requests are temporarily unavailable. Please try again later.", setupRequired: true },
@@ -76,8 +76,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const supabase = await createServiceClient();
-    const { data: inserted, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data: inserted, error, status } = await db
       .from(MARKETPLACE_REQUESTS_TABLE)
       .insert({
         contract_address: data.contract_address.toLowerCase(),
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
-      if (isMissingTableError(error, status)) return unavailable();
+      if (isMissingTableError(error)) return unavailable();
       if (error.code === "23505") {
         return NextResponse.json(
           { error: "A request for this contract is already being reviewed." },
@@ -138,8 +138,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const supabase = await createServiceClient();
-    const { data, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data, error, status } = await db
       .from(MARKETPLACE_REQUESTS_TABLE)
       .select("id, contract_address, collection_name, status, admin_notes, created_at, updated_at")
       .eq("creator_wallet", wallet.toLowerCase())
@@ -147,7 +147,7 @@ export async function GET(request: NextRequest) {
       .limit(20);
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         return NextResponse.json({ requests: [], setupRequired: true }, { headers: NO_STORE });
       }
       console.error("[marketplace] could not read requests:", error);

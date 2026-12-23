@@ -519,6 +519,7 @@ export function AddressLink({
   const isYou = sameAddress(address, viewer);
   return (
     <Link
+      prefetch={false}
       href={isYou ? "/profile" : `/profile?address=${address}`}
       className={cn("font-mono text-iris-deep transition hover:text-iris hover:underline", className)}
       title={address}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { getOnChainRaffleSchedule } from "@/lib/utils/chain";
 import { z } from "zod";
@@ -47,13 +47,13 @@ export async function GET(
     }
 
     const { id } = await params;
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Check if id is a UUID or a slug
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
 
-    let query = supabase
+    let query = db
       .from("litvm_raffle_raffles")
       .select("*");
 
@@ -70,19 +70,19 @@ export async function GET(
     }
 
     // Get entries
-    const { data: entries } = await supabase
+    const { data: entries } = await db
       .from("litvm_raffle_entries")
       .select("*")
       .eq("raffle_id", raffle.id)
       .order("created_at", { ascending: false });
 
     // Get winners
-    const { data: winners } = await supabase
+    const { data: winners } = await db
       .from("litvm_raffle_winners")
       .select("*")
       .eq("raffle_id", raffle.id);
 
-    const { data: prizes } = await supabase
+    const { data: prizes } = await db
       .from("litvm_raffle_prizes")
       .select("*")
       .eq("raffle_id", raffle.id)
@@ -131,10 +131,10 @@ export async function PUT(
       );
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const updateData: UpdateRaffleData = validation.data;
 
-    const { data: raffle, error } = await supabase
+    const { data: raffle, error } = await db
       .from("litvm_raffle_raffles")
       .update(updateData)
       .eq("id", id)
@@ -148,7 +148,7 @@ export async function PUT(
 
     // Log admin action
     const adminWallet = request.headers.get("x-admin-wallet") || "unknown";
-    await supabase.from("litvm_raffle_admin_logs").insert({
+    await db.from("litvm_raffle_admin_logs").insert({
       admin_wallet: adminWallet,
       action: "update_raffle",
       details: { raffle_id: id, updates: validation.data },
@@ -172,10 +172,10 @@ export async function DELETE(
     }
 
     const { id } = await params;
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Only allow deletion of raffles that have not started
-    const { data: raffle } = await supabase
+    const { data: raffle } = await db
       .from("litvm_raffle_raffles")
       .select("start_date")
       .eq("id", id)
@@ -192,7 +192,7 @@ export async function DELETE(
       );
     }
 
-    const { error } = await supabase
+    const { error } = await db
       .from("litvm_raffle_raffles")
       .delete()
       .eq("id", id);
@@ -204,7 +204,7 @@ export async function DELETE(
 
     // Log admin action
     const adminWallet = request.headers.get("x-admin-wallet") || "unknown";
-    await supabase.from("litvm_raffle_admin_logs").insert({
+    await db.from("litvm_raffle_admin_logs").insert({
       admin_wallet: adminWallet,
       action: "delete_raffle",
       details: { raffle_id: id },

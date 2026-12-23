@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { isAddress } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { createServiceClient } from "@/lib/db/server";
+import { isMissingTableError } from "@/lib/db/errors";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
 import {
   MARKETPLACE_POINTS_MIGRATION,
@@ -9,6 +9,7 @@ import {
   type PointsApiResponse,
 } from "@/lib/marketplace/points";
 import {
+  isMarketIndexerEnabled,
   loadPointsConfig,
   loadWalletPoints,
   triggerPublicPointsSync,
@@ -51,10 +52,10 @@ export async function GET(request: NextRequest) {
     }
     const wallet = walletParam?.toLowerCase() ?? null;
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     let config: PointsConfig;
     try {
-      config = await loadPointsConfig(supabase);
+      config = await loadPointsConfig(db);
     } catch (error) {
       if (missingSetup(error)) {
         return NextResponse.json(setupResponse(wallet ? emptyWalletPoints() : null), {
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
     let walletResult: Awaited<ReturnType<typeof loadWalletPoints>> = { wallet: null, events: [] };
     if (wallet) {
       try {
-        walletResult = await loadWalletPoints(supabase, wallet);
+        walletResult = await loadWalletPoints(db, wallet);
       } catch (error) {
         if (missingSetup(error)) {
           return NextResponse.json(setupResponse(emptyWalletPoints()), { headers: NO_STORE });
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
       if (syncParam !== "0") {
         // Never block the response on chain scanning: claim the throttled slot
         // after the response is sent.
-        after(() => triggerPublicPointsSync(supabase));
+        if (!isMarketIndexerEnabled()) after(() => triggerPublicPointsSync(db));
       }
     }
 

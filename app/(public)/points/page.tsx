@@ -582,7 +582,7 @@ function RulesSection({
                 <code className="font-mono">
                   {migration ?? MARKETPLACE_POINTS_MIGRATION}
                 </code>{" "}
-                in Supabase, then configure pool intervals and activity rules in
+                with <code className="font-mono">npm run db:migrate</code>, then configure pool intervals and activity rules in
                 Admin → Marketplace → Marketplace points.
               </p>
             </div>

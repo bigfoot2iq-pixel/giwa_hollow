@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { usePublicClient, useReadContracts } from "wagmi";
-import type { Address, PublicClient } from "viem";
+import { getAddress, type Address, type PublicClient } from "viem";
 import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
 import { AriwaSwapPoolABI } from "@/lib/contracts/AriwaSwapPoolABI";
 import { IS_SWAP_POOL_CONFIGURED, SWAP_POOL_ADDRESS } from "@/lib/contracts/config";
@@ -16,12 +16,12 @@ import {
 } from "../config";
 import { parseCollectionMetadata } from "../metadata";
 import { useCachedValue, writeCache } from "../persistence";
+import { fromSnapshot, marketFor } from "./snapshot";
 import type { CurrencyInfo, MarketCollection } from "../types";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
 
 type RawCollection = {
-  exists: boolean;
   enabled: boolean;
   royaltyBps: number;
   royaltyReceiver: Address;
@@ -49,18 +49,38 @@ export async function fetchMarketCollections(client: PublicClient): Promise<Mark
     abi: AriwaMarketplaceABI,
     functionName: "getCollections",
   })) as readonly [readonly Address[], readonly RawCollection[]];
+  return withUniqueSlugs(addresses.map((address, index) => toCollection(address, data[index])));
+}
+
+function withUniqueSlugs(collections: MarketCollection[]): MarketCollection[] {
   const seen = new Set<string>();
-  return addresses.map((address, index) => {
-    const collection = toCollection(address, data[index]);
+  return collections.map((collection) => {
     // Two collections claiming one slug: the later one falls back to its
     // address so both stay reachable.
     if (seen.has(collection.slug)) {
-      collection.slug = address.toLowerCase();
+      collection.slug = collection.address.toLowerCase();
       collection.meta = { ...collection.meta, slug: collection.slug };
     }
     seen.add(collection.slug);
     return collection;
   });
+}
+
+/** The registry from the shared snapshot, or undefined when it must be read live. */
+async function snapshotCollections(): Promise<MarketCollection[] | undefined> {
+  const market = await marketFor();
+  if (!market) return undefined;
+  return withUniqueSlugs(
+    market.collections.map((c) =>
+      toCollection(getAddress(c.address), {
+        enabled: c.enabled,
+        royaltyBps: c.royaltyBps,
+        royaltyReceiver: c.royaltyReceiver as Address,
+        addedAt: BigInt(c.addedAt),
+        metadata: c.metadata,
+      }),
+    ),
+  );
 }
 
 const COLLECTIONS_CACHE = "ariwa.market.collections.v1";
@@ -79,7 +99,7 @@ export function marketCollectionsQueryOptions(client: PublicClient | undefined) 
     staleTime: 60_000,
     refetchInterval: 120_000,
     queryFn: async () => {
-      const collections = await fetchMarketCollections(client!);
+      const collections = await fromSnapshot(snapshotCollections, () => fetchMarketCollections(client!));
       writeCache(COLLECTIONS_CACHE, collections);
       return collections;
     },

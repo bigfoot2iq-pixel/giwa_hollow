@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import {
   isMissingTableError,
   LAUNCHPAD_REQUESTS_MIGRATION,
   LAUNCHPAD_REQUESTS_TABLE,
-} from "@/lib/supabase/errors";
+} from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 
 export const dynamic = "force-dynamic";
@@ -56,8 +56,8 @@ export async function PATCH(
       );
     }
 
-    const supabase = await createServiceClient();
-    const { data, error, status } = await supabase
+    const db = await createServiceClient();
+    const { data, error, status } = await db
       .from("litvm_launchpad_requests")
       .update({
         ...validation.data,
@@ -68,13 +68,13 @@ export async function PATCH(
       .single();
 
     if (error) {
-      if (isMissingTableError(error, status)) {
+      if (isMissingTableError(error)) {
         console.warn(
-          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} in the Supabase SQL editor`
+          `[launchpad] table "${LAUNCHPAD_REQUESTS_TABLE}" is missing - apply ${LAUNCHPAD_REQUESTS_MIGRATION} (npm run db:migrate)`
         );
         return NextResponse.json(
           {
-            error: `Launch requests are not set up yet. Apply ${LAUNCHPAD_REQUESTS_MIGRATION} in the Supabase SQL editor, then retry.`,
+            error: `Launch requests are not set up yet. Apply ${LAUNCHPAD_REQUESTS_MIGRATION} (npm run db:migrate), then retry.`,
             setupRequired: true,
           },
           { status: 503 }

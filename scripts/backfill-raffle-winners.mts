@@ -9,7 +9,7 @@
  * Without --apply it prints the rows it would insert and exits.
  */
 import { createPublicClient, http } from "viem";
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -38,9 +38,9 @@ const abi = [
   { type: "function", name: "getWinners", inputs: [{ type: "uint256" }], outputs: [{ type: "address[]" }], stateMutability: "view" },
 ] as const;
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+const { db, close } = await openDb();
 
-const { data: raffle, error } = await supa
+const { data: raffle, error } = await db
   .from("litvm_raffle_raffles").select("id, title, slug, chain_raffle_id").eq("slug", SLUG).single();
 if (error || !raffle) { console.error("raffle not found:", error?.message); process.exit(1); }
 if (raffle.chain_raffle_id == null) { console.error("raffle has no chain_raffle_id"); process.exit(1); }
@@ -48,7 +48,7 @@ if (raffle.chain_raffle_id == null) { console.error("raffle has no chain_raffle_
 const state = Number(await client.readContract({ address: RAFFLES, abi, functionName: "getRaffleState", args: [BigInt(raffle.chain_raffle_id)] }));
 if (state !== 2) { console.error(`refusing: on-chain state is ${state}, expected COMPLETED(2)`); process.exit(1); }
 
-const { count: existing } = await supa
+const { count: existing } = await db
   .from("litvm_raffle_winners").select("id", { count: "exact", head: true }).eq("raffle_id", raffle.id);
 if ((existing ?? 0) > 0) { console.error(`refusing: raffle already has ${existing} winner rows`); process.exit(1); }
 
@@ -65,7 +65,7 @@ if (END_TX) {
   }
 }
 
-const { data: prizes } = await supa
+const { data: prizes } = await db
   .from("litvm_raffle_prizes").select("prize_amount, prize_token_id")
   .eq("raffle_id", raffle.id).order("created_at", { ascending: true });
 
@@ -83,11 +83,13 @@ console.log(JSON.stringify(rows, null, 2));
 
 if (!APPLY) { console.log("\nDRY RUN — re-run with --apply to write."); process.exit(0); }
 
-const { error: insertErr } = await supa.from("litvm_raffle_winners").insert(rows);
+const { error: insertErr } = await db.from("litvm_raffle_winners").insert(rows);
 if (insertErr) { console.error("insert failed:", insertErr.message); process.exit(1); }
 console.log(`inserted ${rows.length} winner row(s)`);
 
 for (const wallet of winners) {
-  const { error: incErr } = await supa.rpc("litvm_raffle_increment_user_wins", { p_wallet: wallet.toLowerCase() });
+  const { error: incErr } = await db.rpc("litvm_raffle_increment_user_wins", { p_wallet: wallet.toLowerCase() });
   console.log(`  increment wins ${wallet}: ${incErr ? `FAILED ${incErr.message}` : "ok"}`);
 }
+
+await close();

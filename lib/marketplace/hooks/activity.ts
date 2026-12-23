@@ -7,7 +7,10 @@ import { fetchActivityFeed, fetchMarketActivity, fetchMarketSales, fetchTokenTra
 import { IS_MARKETPLACE_CONFIGURED } from "../config";
 import { useCachedValue, writeCache } from "../persistence";
 import { deserializeSales, salesCacheKey, serializeSales, type CachedSale } from "../sales-cache";
+import { SALES_INTERVAL_SECONDS } from "../snapshot";
+import { activityFromSnapshot, pins, salesFromSnapshot, snapshots, type MarketSale } from "../snapshot-client";
 import type { ActivityItem } from "../types";
+import { fromSnapshot, marketFor, pollDirect, pollEvery } from "./snapshot";
 
 export function useMarketActivity(filter: {
   collection?: Address;
@@ -16,6 +19,7 @@ export function useMarketActivity(filter: {
   enabled?: boolean;
 }) {
   const client = usePublicClient();
+  const collectionOnly = Boolean(filter.collection) && filter.tokenId === undefined && !filter.account;
   return useQuery({
     queryKey: [
       "market",
@@ -25,14 +29,23 @@ export function useMarketActivity(filter: {
       filter.account?.toLowerCase() ?? "all",
     ],
     enabled: IS_MARKETPLACE_CONFIGURED && filter.enabled !== false,
-    refetchInterval: 30_000,
+    refetchInterval: collectionOnly ? pollEvery(30_000, 30_000) : pollDirect(30_000),
     staleTime: 15_000,
-    queryFn: () =>
-      fetchMarketActivity(client, {
-        collection: filter.collection,
-        tokenId: filter.tokenId,
-        account: filter.account,
-      }),
+    queryFn: () => {
+      const direct = () =>
+        fetchMarketActivity(client, {
+          collection: filter.collection,
+          tokenId: filter.tokenId,
+          account: filter.account,
+        });
+      // Only a collection's own feed is published; an account's or a token's
+      // history stays an explorer query.
+      if (!collectionOnly) return direct();
+      return fromSnapshot(async () => {
+        const book = await snapshots.book(filter.collection!);
+        return pins.needsDirect(book.block, filter.collection) ? undefined : activityFromSnapshot(book.activity);
+      }, direct);
+    },
   });
 }
 
@@ -52,10 +65,16 @@ export function marketSalesQueryOptions(client: PublicClient | undefined, lookba
   return queryOptions({
     queryKey: ["market", "sales", lookbackSeconds ?? "all"],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client),
-    refetchInterval: 30_000,
+    // On the chain this walks every sale of the period, a page at a time.
+    refetchInterval: pollEvery(30_000, SALES_INTERVAL_SECONDS * 1000, 5),
     staleTime: 15_000,
-    queryFn: async (): Promise<ActivityItem[]> => {
-      const items = await fetchMarketSales(client, lookbackSeconds);
+    queryFn: async (): Promise<MarketSale[]> => {
+      // Not pinned to the user's own transactions: re-scanning every sale to
+      // move an aggregate a minute sooner is the load snapshots exist to avoid.
+      const items = await fromSnapshot<MarketSale[]>(
+        async () => salesFromSnapshot(await snapshots.sales(), lookbackSeconds),
+        () => fetchMarketSales(client, lookbackSeconds),
+      );
       writeCache(cacheKey, serializeSales(items));
       return items;
     },
@@ -79,9 +98,16 @@ export function activityFeedQueryOptions(client: PublicClient | undefined, feedS
   return queryOptions({
     queryKey: ["market", "activity", "feed", feedSize],
     enabled: IS_MARKETPLACE_CONFIGURED,
-    refetchInterval: 30_000,
+    refetchInterval: pollEvery(30_000, 20_000),
     staleTime: 15_000,
-    queryFn: () => fetchActivityFeed(client, feedSize),
+    queryFn: () =>
+      fromSnapshot<ActivityItem[]>(
+        async () => {
+          const market = await marketFor();
+          return market && activityFromSnapshot(market.feed).slice(0, feedSize);
+        },
+        () => fetchActivityFeed(client, feedSize),
+      ),
   });
 }
 
@@ -97,7 +123,7 @@ export function useTokenHistory(collection: Address | undefined, tokenId: bigint
   return useQuery({
     queryKey: ["market", "history", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(collection) && tokenId !== undefined,
-    refetchInterval: 30_000,
+    refetchInterval: pollDirect(30_000),
     staleTime: 15_000,
     queryFn: async () => {
       const [market, transfers] = await Promise.all([

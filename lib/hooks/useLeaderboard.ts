@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import type { LeaderboardResponse, LeaderboardEntry } from "@/lib/supabase/types"
+import type { LeaderboardResponse, LeaderboardEntry } from "@/lib/db/types"
 import { usePolling } from "./usePolling"
 
 interface UseLeaderboardOptions {

@@ -6,7 +6,7 @@ import {
   isAddress,
   parseEventLogs,
 } from "viem";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { CACHE } from "@/lib/utils/cache";
 import { contracts, giwaSepolia, RobinhoodRafflesABI } from "@/lib/contracts";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
@@ -56,10 +56,10 @@ export async function GET(request: NextRequest) {
     }
 
     const { raffleId, walletAddress } = validation.data;
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const walletLower = walletAddress.toLowerCase();
 
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("litvm_raffle_entries")
       .select("tokens_spent, entry_count")
       .eq("raffle_id", raffleId)
@@ -201,11 +201,11 @@ export async function POST(request: NextRequest) {
     }
 
     const { raffleId, walletAddress, txHash } = validation.data;
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const walletLower = walletAddress.toLowerCase();
 
     // Check if entry already exists before spending an RPC round-trip.
-    const { data: existingEntry } = await supabase
+    const { data: existingEntry } = await db
       .from("litvm_raffle_entries")
       .select("id")
       .eq("tx_hash", txHash)
@@ -216,7 +216,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Only read the columns the verification and write need.
-    const { data: raffle, error: raffleError } = await supabase
+    const { data: raffle, error: raffleError } = await db
       .from("litvm_raffle_raffles")
       .select(
         "id, chain_raffle_id, tokens_required, max_entries_per_user, max_participants, start_date, end_date"
@@ -254,7 +254,7 @@ export async function POST(request: NextRequest) {
     const { entryCount, tokensSpent } = verified;
 
     // Check if user already has an entry (to update) or create new.
-    const { data: existingUserEntry } = await supabase
+    const { data: existingUserEntry } = await db
       .from("litvm_raffle_entries")
       .select("id, entry_count, tokens_spent")
       .eq("raffle_id", raffleId)
@@ -262,7 +262,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (!existingUserEntry) {
-      const { count: participantsCount } = await supabase
+      const { count: participantsCount } = await db
         .from("litvm_raffle_entries")
         .select("id", { count: "exact", head: true })
         .eq("raffle_id", raffleId);
@@ -284,7 +284,7 @@ export async function POST(request: NextRequest) {
     const nextTotalTokens = (existingUserEntry?.tokens_spent || 0) + tokensSpent;
 
     if (existingUserEntry) {
-      const { error: updateError } = await supabase
+      const { error: updateError } = await db
         .from("litvm_raffle_entries")
         .update({
           tokens_spent: nextTotalTokens,
@@ -298,7 +298,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Failed to update entry" }, { status: 500 });
       }
     } else {
-      const { error: insertError } = await supabase
+      const { error: insertError } = await db
         .from("litvm_raffle_entries")
         .insert({
           raffle_id: raffleId,
@@ -321,7 +321,7 @@ export async function POST(request: NextRequest) {
     // Record transaction and update user stats. These are best-effort: the
     // entry itself is already durable, so a failure here must not 500 the
     // caller and lose their success state.
-    const { error: txError } = await supabase
+    const { error: txError } = await db
       .from("litvm_raffle_transactions")
       .insert({
         wallet_address: walletLower,
@@ -335,7 +335,7 @@ export async function POST(request: NextRequest) {
       console.error("Error recording raffle transaction:", txError);
     }
 
-    await supabase.rpc("litvm_raffle_increment_user_entries", {
+    await db.rpc("litvm_raffle_increment_user_entries", {
       p_wallet: walletLower,
       p_count: entryCount,
     });

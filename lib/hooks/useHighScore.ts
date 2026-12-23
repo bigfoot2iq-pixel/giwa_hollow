@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react"
 import type { GameMode } from "@/types/game-types"
-import type { ScoreUpdateResponse } from "@/lib/supabase/types"
+import type { ScoreUpdateResponse } from "@/lib/db/types"
 
 const HIGH_SCORE_PREFIX = "the-ariwa-high-score"
 

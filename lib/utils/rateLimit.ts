@@ -7,7 +7,7 @@ import type { NextRequest } from "next/server";
  * host it is a speed bump, not a guarantee. It exists because routes like
  * /api/game-session and /api/entries fan out to paid RPC calls before they can
  * reject bad input, so a trivial loop can burn the project's RPC/CPU budget.
- * A durable limiter (KV/Durable Object/Supabase) can replace the store later
+ * A durable limiter (KV/Durable Object/D1) can replace the store later
  * without changing call sites.
  */
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAddress, isAddress } from 'viem';
-import { createServiceClient } from '@/lib/supabase/server';
-import type { ScoreUpdateResponse } from '@/lib/supabase/types';
+import { createServiceClient } from '@/lib/db/server';
+import type { ScoreUpdateResponse } from '@/lib/db/types';
 import { verifyScoreSignature, isScorePlausible } from '@/lib/utils/scoreAuth';
 import { checkRateLimit, rateLimitResponse } from '@/lib/utils/rateLimit';
 
@@ -58,11 +58,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Plausibility: reject scores impossible for the session's elapsed time.
     // Reads the immutable created_at of THIS session (not client-supplied).
-    const { data: sessionRow, error: sessionErr } = await supabase
+    const { data: sessionRow, error: sessionErr } = await db
       .from('litvm_raffle_game_sessions')
       .select('created_at, user_id')
       .eq('id', sessionId)
@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
 
     // The session must belong to the signing wallet. Use the stored wallet
     // value in the RPC because the SQL function matches case-sensitively.
-    const { data: sessionUser, error: userErr } = await supabase
+    const { data: sessionUser, error: userErr } = await db
       .from('litvm_raffle_game_users')
       .select('wallet_address')
       .eq('id', sessionRow.user_id)
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Complete session and update score atomically
-    const { data, error } = await supabase.rpc('litvm_raffle_complete_game_session', {
+    const { data, error } = await db.rpc('litvm_raffle_complete_game_session', {
       p_session_id: sessionId,
       p_user_wallet: sessionUser.wallet_address,
       p_final_score: score

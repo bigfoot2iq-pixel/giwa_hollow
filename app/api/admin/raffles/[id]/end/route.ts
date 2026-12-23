@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { verifyAdminSignature } from "@/lib/utils/auth";
 import { RobinhoodRafflesABI, contracts, giwaSepolia } from "@/lib/contracts";
 import { createPublicClient, createWalletClient, getAddress, http, parseEventLogs } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { selectAllPaged } from "@/lib/supabase/paginate";
+import { selectAllPaged } from "@/lib/db/paginate";
 import { randomBytes } from "crypto";
 
 export async function POST(
@@ -18,13 +18,13 @@ export async function POST(
     }
 
     const { id } = await params;
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Check if id is a UUID or a slug
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuid = uuidRegex.test(id);
 
-    let raffleQuery = supabase
+    let raffleQuery = db
       .from("litvm_raffle_raffles")
       .select("*");
 
@@ -44,14 +44,13 @@ export async function POST(
       return NextResponse.json({ error: "Raffle not deployed on chain" }, { status: 400 });
     }
 
-    // Get all entries for this raffle. Paged: a plain select() stops at
-    // PostgREST's 1000-row cap, which would draw winners from a fraction of the
-    // entrants on any raffle larger than that.
+    // Get all entries for this raffle. Paged, so a large raffle is
+    // never read in one oversized response.
     let entries: Array<{ wallet_address: string; tokens_spent: number }>;
     try {
       entries = await selectAllPaged<{ wallet_address: string; tokens_spent: number }>(
         (from, to) =>
-          supabase
+          db
             .from("litvm_raffle_entries")
             .select("wallet_address, tokens_spent")
             .eq("raffle_id", raffle.id)
@@ -62,7 +61,7 @@ export async function POST(
       return NextResponse.json({ error: "Failed to fetch entries" }, { status: 500 });
     }
 
-    const { count: expectedCount } = await supabase
+    const { count: expectedCount } = await db
       .from("litvm_raffle_entries")
       .select("id", { count: "exact", head: true })
       .eq("raffle_id", raffle.id);
@@ -151,7 +150,7 @@ export async function POST(
 
     // Store winners in database
     if (winners.length > 0) {
-      const { data: prizes } = await supabase
+      const { data: prizes } = await db
         .from("litvm_raffle_prizes")
         .select("*")
         .eq("raffle_id", raffle.id)
@@ -167,7 +166,7 @@ export async function POST(
 
       console.log("Inserting winners:", winnerInserts);
 
-      const { error: winnerError } = await supabase.from("litvm_raffle_winners").insert(winnerInserts);
+      const { error: winnerError } = await db.from("litvm_raffle_winners").insert(winnerInserts);
       if (winnerError) {
         console.error("Error inserting winners:", winnerError);
       }
@@ -175,7 +174,7 @@ export async function POST(
 
     // Log admin action
     const adminWallet = request.headers.get("x-admin-wallet") || "unknown";
-    await supabase.from("litvm_raffle_admin_logs").insert({
+    await db.from("litvm_raffle_admin_logs").insert({
       admin_wallet: adminWallet,
       action: "end_raffle",
       details: { 

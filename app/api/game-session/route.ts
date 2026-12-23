@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAddress } from 'viem';
-import { createServiceClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/db/server';
 import { ensureGameUser, findGameUser } from '@/lib/utils/gameUsersServer';
 import { verifyPayment } from '@/lib/utils/verifyPayment';
 import { CACHE } from '@/lib/utils/cache';
@@ -46,13 +46,13 @@ export async function POST(request: NextRequest) {
 
     // Server-side (service role) from here on: the browser no longer has a
     // direct write path to the database.
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // The profile row is created lazily here (verified payment) instead of on
     // every wallet connect, which keeps anonymous traffic from spamming it.
     let user;
     try {
-      user = await ensureGameUser(supabase, walletAddress);
+      user = await ensureGameUser(db, walletAddress);
     } catch (ensureError) {
       console.error('Error ensuring game user:', ensureError);
       return NextResponse.json(
@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
 
     // Create game session. Pass the stored wallet value because the SQL
     // function matches wallet_address case-sensitively.
-    const { data, error } = await supabase.rpc('litvm_raffle_create_game_session', {
+    const { data, error } = await db.rpc('litvm_raffle_create_game_session', {
       user_wallet: user.wallet_address,
       payment_tx_hash: txHash
     });
@@ -117,10 +117,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // No profile row yet means no session can exist for this wallet.
-    const user = await findGameUser(supabase, walletAddress);
+    const user = await findGameUser(db, walletAddress);
     if (!user) {
       return NextResponse.json(
         {
@@ -131,7 +131,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { data, error } = await supabase.rpc('litvm_raffle_get_active_session', {
+    const { data, error } = await db.rpc('litvm_raffle_get_active_session', {
       p_user_wallet: user.wallet_address
     });
 

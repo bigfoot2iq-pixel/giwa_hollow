@@ -5,7 +5,7 @@
  */
 import { createPublicClient, http, getAddress, encodeEventTopics } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -43,12 +43,12 @@ const abi = [
   { type: "function", name: "watchdog", inputs: [], outputs: [{ type: "address" }], stateMutability: "view" },
 ] as const;
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+const { db, close } = await openDb();
 
 const owner = (await client.readContract({ address: RAFFLES, abi, functionName: "owner" })) as `0x${string}`;
 const watchdog = (await client.readContract({ address: RAFFLES, abi, functionName: "watchdog" })) as `0x${string}`;
 
-const { data: raffles } = await supa
+const { data: raffles } = await db
   .from("litvm_raffle_raffles")
   .select("id, title, slug, chain_raffle_id, max_participants, end_date");
 
@@ -80,7 +80,7 @@ for (const r of raffles ?? []) {
   }
   console.log(`  on-chain EntrySubmitted logs: ${logCount}  unique wallets: ${wallets.size}`);
 
-  const { data: entries } = await supa
+  const { data: entries } = await db
     .from("litvm_raffle_entries").select("wallet_address, entry_count")
     .eq("raffle_id", r.id).order("created_at", { ascending: true });
   console.log(`  DB entry rows: ${entries?.length ?? 0}`);
@@ -112,3 +112,5 @@ for (const r of raffles ?? []) {
     }
   }
 }
+
+await close();

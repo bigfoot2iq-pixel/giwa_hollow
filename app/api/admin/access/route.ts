@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/db/server";
 import { CACHE } from "@/lib/utils/cache";
 
 export async function GET(request: NextRequest) {
@@ -11,10 +11,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid wallet address" }, { status: 400 });
     }
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const walletLower = wallet.toLowerCase();
 
-    const { data, error } = await supabase
+    const { data, error } = await db
       .from("litvm_raffle_admin")
       .select("wallet_address")
       .ilike("wallet_address", walletLower)

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
-import type { PrizeType, RaffleStatus } from "@/lib/supabase";
+import { createServiceClient } from "@/lib/db/server";
+import type { PrizeType, RaffleStatus } from "@/lib/db";
 import { getRaffleStatus } from "@/lib/utils/raffles";
 import { getOnChainRaffleMeta, ZERO_ADDRESS } from "@/lib/utils/chain";
 import { syncManyRaffleEntriesFromChain } from "@/lib/raffles/sync-entries";
@@ -16,7 +16,7 @@ const MAX_RAFFLE_SCAN = 300;
 
 export async function GET(request: NextRequest) {
   try {
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
     const { searchParams } = new URL(request.url);
 
     const status = searchParams.get("status") as RaffleStatus | null;
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     // on-chain creator, which isn't a DB column, so pagination is applied after partitioning.
     // Bound the scan anyway: an unbounded select() is a full-table read and the
     // on-chain fan-out below is proportional to its size.
-    let query = supabase
+    let query = db
       .from("litvm_raffle_raffles")
       .select("*")
       .order("created_at", { ascending: false })
@@ -117,15 +117,12 @@ export async function GET(request: NextRequest) {
       prize_amount: string | null;
       prize_token_id: string | null;
     };
-    // Prizes and participant counts for the visible page, in one call. These
-    // were two separate PostgREST round trips; on this route the round-trip
-    // count is what drives Supabase egress, since every response carries ~1.2 KB
-    // of headers whatever the body size.
+    // Prizes and participant counts for the visible page, in one call.
     const prizeTypesByRaffle = new Map<string, PrizeType[]>();
     const prizesByRaffle = new Map<string, CardPrize[]>();
     const participantsByRaffle = new Map<string, number>();
     if (raffleIds.length > 0) {
-      const { data: pageMeta, error: pageMetaError } = await supabase.rpc(
+      const { data: pageMeta, error: pageMetaError } = await db.rpc(
         "litvm_raffle_page_meta",
         { p_raffle_ids: raffleIds }
       );
@@ -161,7 +158,7 @@ export async function GET(request: NextRequest) {
       .filter(({ status: s }) => s === "active")
       .map(({ raffle }) => raffle);
     if (syncable.length > 0) {
-      await syncManyRaffleEntriesFromChain(supabase, syncable);
+      await syncManyRaffleEntriesFromChain(db, syncable);
     }
 
     const raffles = pageSlice.map(({ raffle, status: raffleStatus }) => {

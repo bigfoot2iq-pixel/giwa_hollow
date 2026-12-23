@@ -6,7 +6,7 @@ import Link from "@/components/ui/link";
 import Image from "next/image";
 import { format } from "date-fns";
 import { RaffleEntryForm } from "@/components/raffle";
-import type { Prize, PrizeType, Raffle, RaffleStatus, Winner } from "@/lib/supabase";
+import type { Prize, PrizeType, Raffle, RaffleStatus, Winner } from "@/lib/db";
 import { getTokenMetadataCached, fromTokenUnits } from "@/lib/utils/erc20";
 import { contracts, giwaSepolia } from "@/lib/contracts/config";
 import { formatCompactNumber } from "@/lib/utils/format";

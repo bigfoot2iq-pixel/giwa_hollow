@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServiceClient } from '@/lib/supabase/server';
-import type { LeaderboardResponse, LeaderboardEntry } from '@/lib/supabase/types';
+import { createServiceClient } from '@/lib/db/server';
+import type { LeaderboardResponse, LeaderboardEntry } from '@/lib/db/types';
 import { CACHE } from '@/lib/utils/cache';
 
 export async function GET(request: NextRequest) {
@@ -14,10 +14,10 @@ export async function GET(request: NextRequest) {
       : 10; // Cap at 50
     const offset = (page - 1) * limit;
 
-    const supabase = await createServiceClient();
+    const db = await createServiceClient();
 
     // Call the database function to get leaderboard data
-    const { data, error } = await supabase
+    const { data, error } = await db
       .rpc('litvm_raffle_get_leaderboard', {
         limit_count: limit,
         offset_count: offset

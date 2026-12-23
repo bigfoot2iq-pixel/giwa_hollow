@@ -3,7 +3,7 @@
  * Usage: node --experimental-strip-types scripts/probe-ariwa.mts [slug]
  */
 import { createPublicClient, http, getAddress } from "viem";
-import { createClient } from "@supabase/supabase-js";
+import { openDb } from "./d1.mts";
 import { readFileSync } from "node:fs";
 
 for (const line of readFileSync(".env.local", "utf8").split("\n")) {
@@ -48,11 +48,11 @@ const abi = [
   },
 ] as const;
 
-const supa = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+const { db, close } = await openDb();
 
 console.log(`now=${new Date().toISOString()} contract=${RAFFLES} rpc=${RPC}`);
 
-const { data: r, error } = await supa
+const { data: r, error } = await db
   .from("litvm_raffle_raffles").select("*").eq("slug", SLUG).single();
 if (error || !r) { console.log("DB lookup failed:", error?.message); process.exit(1); }
 
@@ -62,11 +62,11 @@ for (const k of ["id","title","slug","chain_raffle_id","status","start_date","en
 }
 console.log(`  past end_date: ${new Date() >= new Date(r.end_date)}`);
 
-const { count: entryCount } = await supa.from("litvm_raffle_entries")
+const { count: entryCount } = await db.from("litvm_raffle_entries")
   .select("id", { count: "exact", head: true }).eq("raffle_id", r.id);
-const { count: prizeCount } = await supa.from("litvm_raffle_prizes")
+const { count: prizeCount } = await db.from("litvm_raffle_prizes")
   .select("id", { count: "exact", head: true }).eq("raffle_id", r.id);
-const { data: dbWinners } = await supa.from("litvm_raffle_winners").select("*").eq("raffle_id", r.id);
+const { data: dbWinners } = await db.from("litvm_raffle_winners").select("*").eq("raffle_id", r.id);
 console.log(`  DB entries=${entryCount} prizes=${prizeCount} winners=${dbWinners?.length ?? 0}`);
 if (dbWinners?.length) console.log("  winner rows:", JSON.stringify(dbWinners, null, 1));
 
@@ -89,7 +89,7 @@ console.log(`  getWinners => ${onchainWinners.length}: ${JSON.stringify(onchainW
 
 if (Number(struct[2]) !== 1) { console.log("\nnot ACTIVE on-chain; endRaffle simulate skipped"); process.exit(0); }
 
-const { data: entries } = await supa.from("litvm_raffle_entries")
+const { data: entries } = await db.from("litvm_raffle_entries")
   .select("wallet_address, entry_count").eq("raffle_id", r.id)
   .order("created_at", { ascending: true }).range(0, 999);
 const participants = (entries ?? []).map((e) => getAddress(e.wallet_address.toLowerCase() as `0x${string}`));
@@ -107,3 +107,5 @@ for (const [label, from] of [["owner", owner], ["watchdog", watchdog]] as const)
 }
 const bal = await client.getBalance({ address: watchdog as `0x${string}` });
 console.log(`\n  watchdog ETH balance: ${bal} wei (${Number(bal) / 1e18} ETH)`);
+
+await close();

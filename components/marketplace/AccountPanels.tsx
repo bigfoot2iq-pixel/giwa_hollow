@@ -12,8 +12,8 @@ import type { Address } from "viem";
 import { HandCoins, Layers, Loader2, Tag, X } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { formatAmount, sameAddress, timeLeft } from "@/lib/marketplace/format";
-import { currencyOf, toEthValue, useCurrencies, useNow } from "@/lib/marketplace/hooks/collections";
-import { useCollectionListings, type ReceivedOffer } from "@/lib/marketplace/hooks/orders";
+import { currencyOf, toEthValue, useAriwaEthRate, useCurrencies, useNow } from "@/lib/marketplace/hooks/collections";
+import { useCollectionListings, useCollectionOrderSummary, type ReceivedOffer } from "@/lib/marketplace/hooks/orders";
 import { manifestTokenMeta, useCollectionManifest, useTokenMeta } from "@/lib/marketplace/hooks/tokens";
 import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import type { MarketCollection, MarketListing, MarketOffer } from "@/lib/marketplace/types";
@@ -295,7 +295,7 @@ function ItemThumb({ collection, tokenId }: { collection?: MarketCollection; tok
   if (!collection) return <span className="font-mono text-[11px] text-ink-mute">#{tokenId.toString()}</span>;
   const name = meta?.name ?? `${collection.meta.name} #${tokenId}`;
   return (
-    <Link href={itemHref(collection, tokenId)} className="flex min-w-0 items-center gap-2.5 hover:text-iris-deep">
+    <Link prefetch={false} href={itemHref(collection, tokenId)} className="flex min-w-0 items-center gap-2.5 hover:text-iris-deep">
       <NftImage sources={[meta?.thumbnail, meta?.image]} alt="" className="size-10 shrink-0 rounded-lg" />
       <span className="min-w-0">
         <span className="block truncate text-[12.5px] font-semibold">{name}</span>
@@ -626,7 +626,8 @@ export function OffersReceivedPanel({
 
 /** Offer vs the collection floor, both in ETH. */
 function FloorDifference({ offer, collection }: { offer: MarketOffer; collection: MarketCollection }) {
-  const { floor, ethPerAriwa } = useCollectionListings(collection.address);
+  const { floor } = useCollectionOrderSummary(collection.address);
+  const ethPerAriwa = useAriwaEthRate();
   const value = toEthValue(offer.price, offer.currency, ethPerAriwa);
   if (!floor || value === undefined || floor.ethValue === 0n) return <span className="text-ink-faint">—</span>;
   const bps = Number(((value - floor.ethValue) * 10_000n) / floor.ethValue);

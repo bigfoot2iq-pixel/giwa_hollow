@@ -5,7 +5,7 @@ import { useAccount, usePublicClient, useWriteContract, useReadContract } from "
 import { useQueryClient } from "@tanstack/react-query";
 import { useTokenAllowance, useTokenBalance, formatTokenBalance } from "@/lib/hooks";
 import { contracts, RobinhoodRafflesABI, AriwaTokenABI } from "@/lib/contracts";
-import type { Raffle } from "@/lib/supabase";
+import type { Raffle } from "@/lib/db";
 import { getTokenMetadataCached } from "@/lib/utils/erc20";
 import { formatCompactNumber } from "@/lib/utils/format";
 
@@ -74,7 +74,7 @@ export function RaffleEntryForm({
    * Reads how many entries this wallet already has.
    *
    * `fresh` skips the browser cache. The route is cached to keep it off
-   * Postgres, but the read after a successful entry is the one moment the value
+   * the database, but the read after a successful entry is the one moment the value
    * is guaranteed to have just changed.
    */
   const fetchEnteredCount = useCallback(
@@ -101,7 +101,7 @@ export function RaffleEntryForm({
   // Deferred until the wallet actually engages with the form.
   //
   // This read is per-wallet, so it can never be cached across users — every
-  // request is a distinct Supabase round trip by construction. Firing it on
+  // request is a distinct database round trip by construction. Firing it on
   // mount meant one round trip per page view, and the overwhelming majority of
   // page views are automated traffic that never touches the form. Waiting for
   // real intent removes those without changing anything a real entrant sees:

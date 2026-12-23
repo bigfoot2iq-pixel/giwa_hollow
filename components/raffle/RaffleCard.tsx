@@ -2,7 +2,7 @@ import Link from "@/components/ui/link";
 import Image from "next/image";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Coins, ImageIcon, Trophy } from "lucide-react";
-import type { PrizeType, Raffle, RaffleStatus } from "@/lib/supabase";
+import type { PrizeType, Raffle, RaffleStatus } from "@/lib/db";
 import { CountdownTimer } from "./CountdownTimer";
 import { getTokenMetadataCached, fromTokenUnits } from "@/lib/utils/erc20";
 import { contracts } from "@/lib/contracts/config";

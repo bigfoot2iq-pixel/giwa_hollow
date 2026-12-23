@@ -1,4 +1,4 @@
-import { XUserData, XAuthSession } from '@/lib/supabase/types';
+import { XUserData, XAuthSession } from '@/lib/db/types';
 
 const X_AUTH_STORAGE_KEY = 'x_auth_session';
 const SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
