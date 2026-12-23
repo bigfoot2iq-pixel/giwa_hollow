@@ -35,6 +35,7 @@ import { useCollectionsOrderSummaries, type CollectionOrderSummary } from "@/lib
 import { useCollectionsStats } from "@/lib/marketplace/hooks/tokens";
 import { useMarketSales } from "@/lib/marketplace/hooks/activity";
 import { fetchMarketSales } from "@/lib/marketplace/activity";
+import { SNAPSHOTS_ENABLED, snapshots } from "@/lib/marketplace/snapshot-client";
 import {
   RANKING_PERIODS,
   TREND_BUCKETS,
@@ -63,7 +64,9 @@ const PAGE_SIZE = 50;
 
 // Warm the default 24h tier as soon as the chunk is parsed, so the explorer's
 // block lookup overlaps hydration; the hook joins this same request.
-if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && MARKETPLACE_INDEXER === "blockscout") {
+if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && SNAPSHOTS_ENABLED) {
+  void snapshots.sales().catch(() => undefined);
+} else if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && MARKETPLACE_INDEXER === "blockscout") {
   void fetchMarketSales(undefined, salesLookback("24h")).catch(() => undefined);
 }
 
@@ -121,7 +124,7 @@ function useCollectionRankings(collections: MarketCollection[], period: RankingP
     () =>
       (activity.data ?? []).flatMap((item): SaleEvent[] =>
         item.kind === "sale" && item.price !== undefined && item.currency
-          ? [{ collection: item.collection, timestamp: item.timestamp, price: item.price, currency: item.currency }]
+          ? [{ collection: item.collection, timestamp: item.timestamp, price: item.price, currency: item.currency, count: item.count }]
           : [],
       ),
     [activity.data],

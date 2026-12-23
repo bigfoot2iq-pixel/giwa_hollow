@@ -51,8 +51,11 @@ export function salesScanStart(now: number, lookback: number): number {
 export interface SaleEvent {
   collection: string;
   timestamp: number;
+  /** Sale price, or the summed prices when `count` sales are folded together. */
   price: bigint;
   currency: string;
+  /** Sales this entry stands for (default 1): snapshots carry time buckets. */
+  count?: number;
 }
 
 export interface PeriodStats {
@@ -114,7 +117,7 @@ export function periodStats(
     const eth = toEth(sale.price, sale.currency);
 
     if (sale.timestamp >= start) {
-      stats.sales += 1;
+      stats.sales += sale.count ?? 1;
       stats.volume = eth === undefined || stats.volume === null ? null : stats.volume + eth;
       if (eth !== undefined) {
         const index = Math.min(TREND_BUCKETS - 1, Math.max(0, Math.floor((sale.timestamp - start) / bucket)));

@@ -34,7 +34,7 @@ import {
   useMarketCollections,
   useNow,
 } from "@/lib/marketplace/hooks/collections";
-import { useCollectionListings, useCollectionOffers } from "@/lib/marketplace/hooks/orders";
+import { useCollectionListings, useCollectionOrderSummary } from "@/lib/marketplace/hooks/orders";
 import {
   manifestTokenMeta,
   useCollectionManifest,
@@ -44,6 +44,7 @@ import {
 } from "@/lib/marketplace/hooks/tokens";
 import { MARKET_FEED_SIZE, useActivityFeed, useMarketSales } from "@/lib/marketplace/hooks/activity";
 import { fetchActivityFeed, fetchMarketSales } from "@/lib/marketplace/activity";
+import { SNAPSHOTS_ENABLED, snapshots } from "@/lib/marketplace/snapshot-client";
 import { comparePinned, salesLookback } from "@/lib/marketplace/rankings";
 import type { ActivityItem, MarketCollection } from "@/lib/marketplace/types";
 import { CollectionBanner } from "./CollectionHeader";
@@ -172,11 +173,12 @@ export function MarketplaceHome() {
 function FeaturedCard({ collection }: { collection: MarketCollection }) {
   const { registry, accepted } = useCurrencies();
   const manifest = useCollectionManifest(collection);
-  const listings = useCollectionListings(collection.address);
+  const orders = useCollectionOrderSummary(collection.address);
+  const ethPerAriwa = useAriwaEthRate();
   const stats = useCollectionStats(collection, accepted.map((c) => c.address));
   let volume: bigint | undefined = 0n;
   stats.data?.volumeByCurrency.forEach((amount, currency) => {
-    const v = toEthValue(amount, currency as Address, listings.ethPerAriwa);
+    const v = toEthValue(amount, currency as Address, ethPerAriwa);
     volume = v === undefined || volume === undefined ? undefined : volume + v;
   });
 
@@ -211,8 +213,8 @@ function FeaturedCard({ collection }: { collection: MarketCollection }) {
           <div>
             <p className="font-mono text-[8.5px] uppercase tracking-[0.16em] text-white/65">Floor</p>
             <p className="mt-1 text-[14px] font-bold">
-              {listings.floor ? (
-                <PriceTag amount={listings.floor.ethValue} currency={currencyOf(registry, NATIVE_CURRENCY)} className="[&_span]:!text-white" />
+              {orders.floor ? (
+                <PriceTag amount={orders.floor.ethValue} currency={currencyOf(registry, NATIVE_CURRENCY)} className="[&_span]:!text-white" />
               ) : "—"}
             </p>
           </div>
@@ -224,7 +226,7 @@ function FeaturedCard({ collection }: { collection: MarketCollection }) {
           </div>
           <div>
             <p className="font-mono text-[8.5px] uppercase tracking-[0.16em] text-white/65">Listed</p>
-            <p className="mt-1 text-[14px] font-bold">{formatCount(listings.listings.length)}</p>
+            <p className="mt-1 text-[14px] font-bold">{formatCount(orders.listed)}</p>
           </div>
         </div>
       </div>
@@ -244,7 +246,9 @@ const HOME_TOP_COLLECTIONS = 10;
 // chunk is parsed, so the explorer requests overlap hydration instead of
 // starting after it. The table and feed hooks join these same requests.
 // Explorer-only: on a local RPC chain there is nothing to warm without a client.
-if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && MARKETPLACE_INDEXER === "blockscout") {
+if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && SNAPSHOTS_ENABLED) {
+  void snapshots.sales().catch(() => undefined);
+} else if (typeof window !== "undefined" && IS_MARKETPLACE_CONFIGURED && MARKETPLACE_INDEXER === "blockscout") {
   void fetchMarketSales(undefined, DAY_SALES_LOOKBACK).catch(() => undefined);
   void fetchActivityFeed(undefined, MARKET_FEED_SIZE).catch(() => undefined);
 }
@@ -424,12 +428,10 @@ function CollectionRow({
   totalVolumeLoading: boolean;
 }) {
   const { registry, accepted } = useCurrencies();
-  const listings = useCollectionListings(collection.address);
-  const offers = useCollectionOffers(collection.address);
+  const orders = useCollectionOrderSummary(collection.address);
   const stats = useCollectionStats(collection, accepted.map((c) => c.address));
   const supply = stats.data?.supply;
   const eth = currencyOf(registry, NATIVE_CURRENCY);
-  const bestOfferEth = offers.best ? toEthValue(offers.best.price, offers.best.currency, listings.ethPerAriwa) : undefined;
 
   return (
     <tr className="border-b border-ink/[0.05] transition last:border-0 hover:bg-ink/[0.02]">
@@ -445,16 +447,16 @@ function CollectionRow({
       </td>
       <td className="px-3 py-3 font-semibold text-ink">
         {/* The floor is already picked by ETH value, ARIWA listings included. */}
-        {listings.isLoading ? <Skeleton className="h-4 w-14" /> : listings.floor ? (
-          <PriceTag amount={listings.floor.ethValue} currency={eth} />
+        {orders.listingsLoading ? <Skeleton className="h-4 w-14" /> : orders.floor ? (
+          <PriceTag amount={orders.floor.ethValue} currency={eth} />
         ) : "—"}
       </td>
       <td className="px-3 py-3 text-ink-soft">
-        {offers.best ? (
-          bestOfferEth !== undefined ? (
-            <PriceTag amount={bestOfferEth} currency={eth} />
+        {orders.bestOffer ? (
+          orders.bestOfferEth !== undefined ? (
+            <PriceTag amount={orders.bestOfferEth} currency={eth} />
           ) : (
-            <PriceTag amount={offers.best.price} currency={currencyOf(registry, offers.best.currency)} />
+            <PriceTag amount={orders.bestOffer.price} currency={currencyOf(registry, orders.bestOffer.currency)} />
           )
         ) : "—"}
       </td>
@@ -472,8 +474,8 @@ function CollectionRow({
       </td>
       <td className="px-3 py-3 tabular-nums text-ink-soft">{formatCount(stats.data?.sales)}</td>
       <td className="px-3 py-3 tabular-nums text-ink-soft">
-        {formatCount(listings.listings.length)}
-        {supply ? <span className="ml-1 text-[10.5px] text-ink-mute">({((listings.listings.length / supply) * 100).toFixed(1)}%)</span> : null}
+        {formatCount(orders.listed)}
+        {supply ? <span className="ml-1 text-[10.5px] text-ink-mute">({((orders.listed / supply) * 100).toFixed(1)}%)</span> : null}
       </td>
       <td className="px-5 py-3 text-right tabular-nums text-ink-soft">{formatCount(stats.data?.owners)}</td>
     </tr>
@@ -571,7 +573,7 @@ function ActivityRow({
   if (!collection || item.tokenId === null) return null;
   return (
     <li>
-      <Link href={`/marketplace/${collection.slug}/${item.tokenId}`} className="flex items-center gap-3 py-2.5 transition hover:opacity-80">
+      <Link prefetch={false} href={`/marketplace/${collection.slug}/${item.tokenId}`} className="flex items-center gap-3 py-2.5 transition hover:opacity-80">
         <NftImage sources={[meta?.thumbnail, meta?.image]} alt="" className="size-11 shrink-0 rounded-xl" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[12.5px] font-semibold text-ink">{meta?.name ?? `${collection.meta.name} #${item.tokenId}`}</p>

@@ -9,6 +9,7 @@ import {
   type PointsApiResponse,
 } from "@/lib/marketplace/points";
 import {
+  isMarketIndexerEnabled,
   loadPointsConfig,
   loadWalletPoints,
   triggerPublicPointsSync,
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
       if (syncParam !== "0") {
         // Never block the response on chain scanning: claim the throttled slot
         // after the response is sent.
-        after(() => triggerPublicPointsSync(supabase));
+        if (!isMarketIndexerEnabled()) after(() => triggerPublicPointsSync(supabase));
       }
     }
 

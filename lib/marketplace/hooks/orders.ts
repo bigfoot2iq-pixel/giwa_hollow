@@ -21,7 +21,10 @@ import {
 } from "../orders-cache";
 import { useCachedValue } from "../persistence";
 import type { MarketCollection, MarketListing, MarketOffer } from "../types";
+import { SNAPSHOTS_ENABLED, listingsFromRows, offersFromRows, pins, snapshots } from "../snapshot-client";
+import { BOOK_MIN_INTERVAL_SECONDS, type BookSnapshot } from "../snapshot";
 import { toEthValue, useAriwaEthRate } from "./collections";
+import { fromSnapshot, pollDirect, pollEvery, useMarketSnapshot } from "./snapshot";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
 /**
@@ -33,6 +36,18 @@ const MARKET = MARKETPLACE_ADDRESS as Address;
 const PAGE = 2_000n;
 const MAX_ITEMS = 5_000n;
 export const ORDER_REFRESH_MS = 20_000;
+/** Shared books: no point asking more often than the indexer writes them. */
+const bookPoll = pollEvery(ORDER_REFRESH_MS, BOOK_MIN_INTERVAL_SECONDS * 1000);
+/** Per-wallet and per-token orders, which only the chain has. */
+const directPoll = pollDirect(ORDER_REFRESH_MS);
+/** Persisting a huge book costs more than it saves on the next visit. */
+const MAX_CACHED_ROWS = 2_000;
+
+/** A collection's book, or undefined when it predates the user's own transaction. */
+async function bookFor(collection: Address): Promise<BookSnapshot | undefined> {
+  const book = await snapshots.book(collection);
+  return pins.needsDirect(book.block, collection) ? undefined : book;
+}
 
 type RawListing = {
   seller: Address;
@@ -143,17 +158,18 @@ export function collectionListingsQuery(
       (options?.enabled ?? true) &&
       IS_MARKETPLACE_CONFIGURED &&
       Boolean(client && collection),
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: bookPoll,
     staleTime: 10_000,
     placeholderData: placeholder,
     queryFn: async () => {
-      const all = (await readAllPages(
-        client!,
-        "getCollectionListings",
-        collection!,
-        toListing as never,
-      )) as MarketListing[];
-      storeListings(collection!, all);
+      const all = await fromSnapshot(
+        async () => {
+          const book = await bookFor(collection!);
+          return book && listingsFromRows(collection!, book.listings);
+        },
+        () => readAllPages(client!, "getCollectionListings", collection!, toListing as never) as Promise<MarketListing[]>,
+      );
+      if (!SNAPSHOTS_ENABLED || all.length <= MAX_CACHED_ROWS) storeListings(collection!, all);
       return all;
     },
   });
@@ -199,7 +215,7 @@ export function useSellerListings(
       (options?.enabled ?? true) &&
       IS_MARKETPLACE_CONFIGURED &&
       Boolean(client && seller),
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: directPoll,
     staleTime: 10_000,
     queryFn: () => readAllPages(client!, "getSellerListings", seller!, toListing as never) as Promise<MarketListing[]>,
   });
@@ -236,21 +252,23 @@ export function collectionOffersQuery(
   client: PublicClient | undefined,
   collection: Address | undefined,
   placeholder?: MarketOffer[],
+  options?: { enabled?: boolean },
 ) {
   return queryOptions({
     queryKey: ["market", "offers", "collection", collection?.toLowerCase()],
-    enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
-    refetchInterval: ORDER_REFRESH_MS,
+    enabled: (options?.enabled ?? true) && IS_MARKETPLACE_CONFIGURED && Boolean(client && collection),
+    refetchInterval: bookPoll,
     staleTime: 10_000,
     placeholderData: placeholder,
     queryFn: async () => {
-      const all = (await readAllPages(
-        client!,
-        "getCollectionOffers",
-        collection!,
-        toOffer as never,
-      )) as MarketOffer[];
-      storeOffers(collection!, all);
+      const all = await fromSnapshot(
+        async () => {
+          const book = await bookFor(collection!);
+          return book && offersFromRows(collection!, book.offers);
+        },
+        () => readAllPages(client!, "getCollectionOffers", collection!, toOffer as never) as Promise<MarketOffer[]>,
+      );
+      if (!SNAPSHOTS_ENABLED || all.length <= MAX_CACHED_ROWS) storeOffers(collection!, all);
       return all;
     },
   });
@@ -285,23 +303,49 @@ export interface CollectionOrderSummary {
 
 /**
  * Floor, listed count and best offer for several collections at once, in the
- * same order. Shares the cache with useCollectionListings/useCollectionOffers,
- * so a table and its rows read one query per collection.
+ * same order. They come from market.json, one file for the whole table. A
+ * collection the snapshot cannot answer for reads its full book instead,
+ * sharing the cache with useCollectionListings/useCollectionOffers.
  */
 export function useCollectionsOrderSummaries(collections: Address[]): CollectionOrderSummary[] {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
   const cachedListingsMap = useCachedValue<ListingsCache>(LISTINGS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
   const cachedOffersMap = useCachedValue<OffersCache>(OFFERS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
+  const market = useMarketSnapshot();
+  const fromMarket = useMemo(
+    () => new Map((market?.collections ?? []).map((c) => [c.address.toLowerCase(), c])),
+    [market],
+  );
+  // Null: read the full book. Undefined: the snapshot is still loading.
+  const summaries = collections.map((address) => {
+    if (market === undefined) return undefined;
+    const summary = fromMarket.get(address.toLowerCase());
+    return market && summary && !pins.needsDirect(market.block, address) ? summary : null;
+  });
   const listings = useQueries({
-    queries: collections.map((c) =>
-      collectionListingsQuery(client, c, cachedListings(cachedListingsMap?.data, c)),
+    queries: collections.map((c, i) =>
+      collectionListingsQuery(client, c, cachedListings(cachedListingsMap?.data, c), { enabled: summaries[i] === null }),
     ),
   });
   const offers = useQueries({
-    queries: collections.map((c) => collectionOffersQuery(client, c, cachedOffers(cachedOffersMap?.data, c))),
+    queries: collections.map((c, i) =>
+      collectionOffersQuery(client, c, cachedOffers(cachedOffersMap?.data, c), { enabled: summaries[i] === null }),
+    ),
   });
-  return collections.map((_, i) => {
+  return collections.map((address, i) => {
+    const summary = summaries[i];
+    if (summary !== null) {
+      const best = summary && sortOffers(offersFromRows(address, summary.bestOffers), ethPerAriwa)[0];
+      return {
+        listed: summary?.listed ?? 0,
+        floor: summary && summarizeListings(listingsFromRows(address, summary.floors), ethPerAriwa).floor,
+        bestOffer: best,
+        bestOfferEth: best ? toEthValue(best.price, best.currency, ethPerAriwa) : undefined,
+        listingsLoading: summary === undefined,
+        offersLoading: summary === undefined,
+      };
+    }
     const valid = (listings[i]?.data ?? []).filter((listing) => listing.valid);
     const best = sortOffers((offers[i]?.data ?? []).filter((offer) => offer.valid), ethPerAriwa)[0];
     return {
@@ -313,6 +357,11 @@ export function useCollectionsOrderSummaries(collections: Address[]): Collection
       offersLoading: offers[i]?.isLoading ?? true,
     };
   });
+}
+
+/** useCollectionsOrderSummaries for one collection. */
+export function useCollectionOrderSummary(collection: Address): CollectionOrderSummary {
+  return useCollectionsOrderSummaries([collection])[0];
 }
 
 /** Item offers on one token, best first. */
@@ -352,7 +401,7 @@ export function useBidderOffers(
       (options?.enabled ?? true) &&
       IS_MARKETPLACE_CONFIGURED &&
       Boolean(client && bidder),
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: directPoll,
     staleTime: 10_000,
     queryFn: () => readAllPages(client!, "getBidderOffers", bidder!, toOffer as never) as Promise<MarketOffer[]>,
   });
@@ -398,7 +447,7 @@ export function useOffersReceived(
   const tokenQuery = useQuery({
     queryKey: ["market", "offers", "held-tokens", tokenKey],
     enabled: enabled && IS_MARKETPLACE_CONFIGURED && Boolean(client && tokenKey),
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: directPoll,
     staleTime: 10_000,
     queryFn: async () => {
       const list = holdings!;

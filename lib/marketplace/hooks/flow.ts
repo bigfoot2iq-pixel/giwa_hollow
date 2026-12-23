@@ -10,6 +10,7 @@ import { AriwaMarketplaceABI } from "@/lib/contracts/AriwaMarketplaceABI";
 import { ERC20_ABI, ERC721_ABI } from "../abis";
 import { EXPLORER_URL, MARKETPLACE_ADDRESS, NATIVE_CURRENCY } from "../config";
 import { marketErrorMessage } from "../errors";
+import { SNAPSHOTS_ENABLED, pins, receiptScope } from "../snapshot-client";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
 
@@ -33,6 +34,9 @@ const subscribeSync = (listener: () => void) => {
 export function useMarketSyncing() {
   return useSyncExternalStore(subscribeSync, () => syncCount > 0, () => false);
 }
+
+/** By then the indexer has seen the transaction and handed over its points. */
+const POINTS_SETTLE_MS = 90_000;
 
 export type StepStatus = "idle" | "wallet" | "confirming" | "done" | "skipped" | "error";
 
@@ -90,7 +94,10 @@ export function useTxFlow() {
   const refresh = useCallback(async () => {
     await queryClient.invalidateQueries({
       predicate: (query) => {
-        const head = query.queryKey[0];
+        const [head, kind] = query.queryKey;
+        // Points reach the ledger with the indexer, not with the transaction,
+        // and each read is a Worker request: `settle` re-reads them once later.
+        if (SNAPSHOTS_ENABLED && head === "market" && kind === "points") return false;
         return head === "market" || head === "readContract" || head === "readContracts" || head === "balance";
       },
     });
@@ -119,8 +126,11 @@ export function useTxFlow() {
       await Promise.race([refresh(), new Promise((resolve) => setTimeout(resolve, 15_000))]);
       setTimeout(() => void refresh(), 4_000);
       setTimeout(() => void refresh(), 10_000);
+      if (SNAPSHOTS_ENABLED) {
+        setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["market", "points", "wallet"] }), POINTS_SETTLE_MS);
+      }
     },
-    [client, refresh],
+    [client, queryClient, refresh],
   );
 
   const run = useCallback(
@@ -175,6 +185,9 @@ export function useTxFlow() {
           const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000, pollingInterval: 1_000 });
           if (receipt.status !== "success") throw new Error("The transaction reverted on-chain.");
           lastBlock = receipt.blockNumber;
+          // Until the shared snapshots include this block, read what it touched
+          // from the chain.
+          if (SNAPSHOTS_ENABLED) pins.add(Number(receipt.blockNumber), receiptScope(receipt.logs));
           setStatuses((prev) => ({ ...prev, [step.id]: "done" }));
         }
 

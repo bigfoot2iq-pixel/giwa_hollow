@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { triggerPublicPointsSync } from "@/lib/marketplace/points-server";
+import { isMarketIndexerEnabled, triggerPublicPointsSync } from "@/lib/marketplace/points-server";
 import { CACHE } from "@/lib/utils/cache";
 import { checkRateLimit, rateLimitResponse } from "@/lib/utils/rateLimit";
 import {
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
       limit,
       hasMore: offset + limit < total,
     };
-    after(() => triggerPublicPointsSync(supabase));
+    if (!isMarketIndexerEnabled()) after(() => triggerPublicPointsSync(supabase));
     return NextResponse.json(response, {
       headers: { "Cache-Control": CACHE.pointsLeaderboard },
     });

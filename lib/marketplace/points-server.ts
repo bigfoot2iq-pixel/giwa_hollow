@@ -39,6 +39,9 @@ import {
   resolvePointAward,
   sumWalletPoints,
   emptyWalletPoints,
+  isMissingFunctionError,
+  toIngestEvent,
+  type AwardCandidate,
   type AwardableEvent,
   type PointActivity,
   type PointEvent,
@@ -46,10 +49,10 @@ import {
   type PointScope,
   type PointScopeConfig,
   type PointSyncState,
-  type ResolvedPointAward,
   type WalletPoints,
 } from "./points";
 import { serverClient } from "./server";
+import { POINTS_INGEST_RPC } from "./snapshot";
 
 type DbClient = Awaited<ReturnType<typeof createServiceClient>>;
 
@@ -278,6 +281,81 @@ function transferEvents(
     });
   }
   return out;
+}
+
+/**
+ * Award through the database, which applies intervals itself. Null when the
+ * function does not exist yet and the caller has to do it.
+ */
+export async function ingestCandidates(
+  supabase: Pick<DbClient, "rpc">,
+  candidates: readonly AwardCandidate[],
+): Promise<number | null> {
+  let awarded = 0;
+  for (let i = 0; i < candidates.length; i += INSERT_BATCH) {
+    const { data, error } = await supabase.rpc(POINTS_INGEST_RPC, {
+      events: candidates.slice(i, i + INSERT_BATCH).map(toIngestEvent),
+    });
+    if (error) {
+      if (i === 0 && isMissingFunctionError(error)) return null;
+      throw error;
+    }
+    awarded += Number(data ?? 0);
+  }
+  return awarded;
+}
+
+/** Pre-migration path: intervals checked here, then a plain upsert. */
+async function insertCandidates(
+  supabase: DbClient,
+  candidates: readonly AwardCandidate[],
+  activeScopes: readonly PointScopeConfig[],
+  maxWindowSeconds: number,
+): Promise<number> {
+  const windowByScope = new Map(
+    activeScopes.map((scope) => [scope.scope, normalizePointWindowHours(scope.windowHours)]),
+  );
+  const latestAwards = await loadLatestAwardTimestamps(
+    supabase,
+    activeScopes.map((scope) => scope.scope),
+    candidates.map(({ award }) => award.wallet),
+    Math.min(...candidates.map(({ event }) => event.timestamp)) - maxWindowSeconds,
+  );
+
+  const rows: Array<Record<string, unknown>> = [];
+  for (const { event, award } of candidates) {
+    const key = pointAwardKey(award.wallet, award.scope, award.activity);
+    const windowHours = windowByScope.get(award.scope) ?? DEFAULT_POINT_WINDOW_HOURS;
+    if (!canAwardWithinInterval(latestAwards.get(key), event.timestamp, windowHours)) {
+      continue;
+    }
+    latestAwards.set(key, event.timestamp);
+    rows.push({
+      event_key: event.eventKey,
+      wallet: award.wallet,
+      scope: award.scope,
+      activity: award.activity,
+      collection: event.collection.toLowerCase(),
+      token_id: event.tokenId !== undefined && event.tokenId !== null ? String(event.tokenId) : null,
+      points: award.points,
+      rule_id: award.ruleId,
+      tx_hash: event.txHash ?? event.eventKey.split(":")[0],
+      block_number: event.blockNumber !== undefined && event.blockNumber !== null ? Number(event.blockNumber) : null,
+      event_timestamp: secondsToIso(event.timestamp),
+    });
+  }
+
+  let awarded = 0;
+  for (let i = 0; i < rows.length; i += INSERT_BATCH) {
+    const batch = rows.slice(i, i + INSERT_BATCH);
+    const { data, error } = await supabase
+      .from(POINT_EVENTS_TABLE)
+      .upsert(batch, { onConflict: "event_key", ignoreDuplicates: true })
+      .select("id");
+    if (error) throw error;
+    awarded += data?.length ?? 0;
+  }
+  return awarded;
 }
 
 export interface SyncResult extends PointSyncState {
@@ -537,10 +615,7 @@ export async function syncMarketplacePoints(
       now,
     };
 
-    const windowByScope = new Map(
-      activeScopes.map((scope) => [scope.scope, normalizePointWindowHours(scope.windowHours)]),
-    );
-    const candidates: Array<{ event: AwardableEvent; award: ResolvedPointAward }> = [];
+    const candidates: AwardCandidate[] = [];
     for (const event of collected.values()) {
       const award = resolvePointAward(event, config.scopes, config.rules, optionsForAward);
       if (!award) continue;
@@ -554,46 +629,11 @@ export async function syncMarketplacePoints(
         a.event.eventKey.localeCompare(b.event.eventKey),
     );
 
-    const latestAwards = await loadLatestAwardTimestamps(
-      supabase,
-      activeScopes.map((scope) => scope.scope),
-      candidates.map(({ award }) => award.wallet),
-      Math.min(...candidates.map(({ event }) => event.timestamp)) - maxWindowSeconds,
-    );
-
-    const rows: Array<Record<string, unknown>> = [];
-    for (const { event, award } of candidates) {
-      const key = pointAwardKey(award.wallet, award.scope, award.activity);
-      const windowHours = windowByScope.get(award.scope) ?? DEFAULT_POINT_WINDOW_HOURS;
-      if (!canAwardWithinInterval(latestAwards.get(key), event.timestamp, windowHours)) {
-        continue;
-      }
-      latestAwards.set(key, event.timestamp);
-      rows.push({
-        event_key: event.eventKey,
-        wallet: award.wallet,
-        scope: award.scope,
-        activity: award.activity,
-        collection: event.collection.toLowerCase(),
-        token_id: event.tokenId !== undefined && event.tokenId !== null ? String(event.tokenId) : null,
-        points: award.points,
-        rule_id: award.ruleId,
-        tx_hash: event.txHash ?? event.eventKey.split(":")[0],
-        block_number: event.blockNumber !== undefined && event.blockNumber !== null ? Number(event.blockNumber) : null,
-        event_timestamp: secondsToIso(event.timestamp),
-      });
-    }
-
-    let awarded = 0;
-    for (let i = 0; i < rows.length; i += INSERT_BATCH) {
-      const batch = rows.slice(i, i + INSERT_BATCH);
-      const { data, error } = await supabase
-        .from(POINT_EVENTS_TABLE)
-        .upsert(batch, { onConflict: "event_key", ignoreDuplicates: true })
-        .select("id");
-      if (error) throw error;
-      awarded += data?.length ?? 0;
-    }
+    // Prefer the database function: it takes the same lock as the indexer's
+    // batches, so the two writers can never award one interval twice.
+    const awarded =
+      (await ingestCandidates(supabase, candidates)) ??
+      (await insertCandidates(supabase, candidates, activeScopes, maxWindowSeconds));
 
     await finish(null);
     return {
@@ -636,6 +676,11 @@ export async function claimPublicPointsSync(
   return (data?.length ?? 0) > 0;
 }
 
+/** The marketplace indexer feeds the ledger, so page views must not scan logs. */
+export function isMarketIndexerEnabled(): boolean {
+  return process.env.MARKET_INDEXER_ENABLED === "1";
+}
+
 let publicPointsSyncInFlight: Promise<void> | null = null;
 
 /**
@@ -643,6 +688,7 @@ let publicPointsSyncInFlight: Promise<void> | null = null;
  * return stored balances immediately; fresh awards land on the next poll.
  */
 export function triggerPublicPointsSync(supabase: DbClient): Promise<void> {
+  if (isMarketIndexerEnabled()) return Promise.resolve();
   if (publicPointsSyncInFlight) return publicPointsSyncInFlight;
   publicPointsSyncInFlight = (async () => {
     try {

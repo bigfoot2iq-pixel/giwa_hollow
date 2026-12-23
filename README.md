@@ -115,8 +115,9 @@ in the repo for a future deliberate re-enable. See
 - Owner controls: fee, accepted currencies, pause. The owner can never move escrow.
 
 Data is read in the browser straight from GIWA (contract views + Blockscout's indexed
-log API for activity), so the marketplace adds no Worker API traffic except the request
-form. Run `supabase/migrations/20261120_marketplace_requests.sql` once for the request
+log API for activity), or, with the indexer on, from shared snapshots (see
+[Indexer and snapshots](#indexer-and-snapshots)). Neither adds Worker API traffic; the request
+form and wallet points do. Run `supabase/migrations/20261120_marketplace_requests.sql` once for the request
 inbox; until then the form and admin inbox show a "not set up" state.
 
 - **Wallet points** — `/marketplace` and profiles show each wallet's combined points, and
@@ -141,6 +142,47 @@ inbox; until then the form and admin inbox show a "not set up" state.
   to upgrade earlier preview tables), then
   `supabase/migrations/20261221_marketplace_points_leaderboard.sql` for the combined-points
   leaderboard RPC; until then points surfaces show a "not set up" state.
+
+### Indexer and snapshots
+
+By default every visitor's browser reads the chain itself. With the indexer on, one Durable
+Object reads new blocks for everybody and writes small JSON files to the public `ariwa-media`
+bucket (`market/v1/*`). Browsers load those from the media domain, which does not run the
+Worker. The file format is `lib/marketplace/snapshot.ts`; the reader is
+`lib/marketplace/snapshot-client.ts`.
+
+- Buying, accepting offers and item pages still read live contract state, and every
+  transaction is simulated before the wallet opens.
+- After your own transaction the affected data is read from the chain until the snapshots
+  include that block (90 s at most). 24h volume and wallet points catch up a little later.
+- If the snapshots stop updating for 3 to 5 minutes, browsers go back to reading the chain,
+  at a slower poll.
+
+| Var | What |
+|---|---|
+| `MARKET_INDEXER_ENABLED` | Worker variable. `1` when the indexer owns points: page views stop triggering log scans |
+| `NEXT_PUBLIC_MARKET_SNAPSHOTS` | Build-time. `1` makes browsers read the snapshots (needs `NEXT_PUBLIC_MEDIA_URL`) |
+
+**Turn it on in this order.** The media domain caches a 404 for four hours, so nothing may ask
+for a snapshot before it exists:
+
+1. Apply the points migration, `supabase/migrations/20261223_marketplace_points_ingest.sql`.
+2. Deploy the new app code with both variables unset. The Worker's cron trigger starts the
+   indexer within five minutes of that deploy; nothing else has to be started. It replays the
+   marketplace's history first (about ten minutes) and publishes nothing until it is done. The
+   new version must serve all traffic straight away (no gradual rollout): the previous
+   version's points sync writes without the lock the indexer uses, so running both could award
+   the same activity twice.
+3. Watch it with `npx wrangler tail giwa-hollow`; its messages start with `[market-indexer]`.
+   Repeated "exceeded CPU" errors mean the plan's CPU limit is too low for it: stop here, the
+   site keeps working as before.
+4. Wait until the snapshots are live. Always check with a cache-busting query, never the plain
+   URL, and check `points.json` as well as `market.json`:
+   `curl -s "https://<media domain>/market/v1/market.json?check=$(date +%s)" | head -c 80`.
+   `generatedAt` must be within the last minute and keep moving.
+5. Set `MARKET_INDEXER_ENABLED=1` and `NEXT_PUBLIC_MARKET_SNAPSHOTS=1`, rebuild and deploy.
+
+To go back, unset both and redeploy.
 
 **Static collection assets** (trait filters, rarity, instant thumbnails):
 

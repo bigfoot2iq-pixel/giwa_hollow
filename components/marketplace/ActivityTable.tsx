@@ -63,7 +63,7 @@ function ItemCell({ item, collections }: { item: ActivityItem; collections: Map<
     meta?.thumbnail ??
     (collection.meta.thumbnail ? resolveMediaUrl(fillTemplate(collection.meta.thumbnail, item.tokenId)) : undefined);
   return (
-    <Link href={`/marketplace/${collection.slug}/${item.tokenId}`} className="flex min-w-0 items-center gap-2.5 hover:text-iris-deep">
+    <Link prefetch={false} href={`/marketplace/${collection.slug}/${item.tokenId}`} className="flex min-w-0 items-center gap-2.5 hover:text-iris-deep">
       <NftImage sources={[thumb, meta?.image]} alt="" className="size-9 shrink-0 rounded-lg" />
       <span className="min-w-0">
         <span className="block truncate text-[12px] font-semibold">{meta?.name ?? `#${formatTokenId(item.tokenId)}`}</span>

@@ -48,6 +48,33 @@
       "bucket_name": "ariwa-media"
     }
   ],
+  // Marketplace indexer (lib/market-indexer): one object that follows the chain
+  // and writes the public JSON snapshots under market/v1/ in MEDIA_BUCKET.
+  "durable_objects": {
+    "bindings": [{ "name": "MARKET_INDEXER", "class_name": "MarketIndexer" }]
+  },
+  "migrations": [
+    // SQLite-backed: the only kind available on the free plan.
+    { "tag": "market-indexer-v1", "new_sqlite_classes": ["MarketIndexer"] }
+  ],
+  "triggers": {
+    // The indexer schedules itself; this only starts it, or restarts it.
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    // Public values for the indexer, which runs outside Next.js and so cannot
+    // see the NEXT_PUBLIC_* values inlined at build time. Keep them equal.
+    // Points also need the SUPABASE_SERVICE_ROLE_KEY secret. INDEXER_RPC_URLS
+    // (comma-separated, may hold a private key, so set it as a secret) is
+    // optional; the public GIWA endpoints are the fallback.
+    "INDEXER_MARKETPLACE_ADDRESS": "0x8874c7aAb39f4c06C9B5C6489341B52BBF988058",
+    "INDEXER_DEPLOY_BLOCK": "41844994",
+    "INDEXER_LAUNCHPAD_ADDRESS": "0x511082932f7182Fd3676f9Cf9742A5bF083B50BD",
+    "INDEXER_ARIWA_TOKEN_ADDRESS": "0x50B641f66f6877D62Ee1Ed5A1DC7F5c3DFCD73fE",
+    "INDEXER_SWAP_POOL_ADDRESS": "0x595f49080d3fC9d6F79Fb185aAA9deEde2ab26A2",
+    "INDEXER_EXPLORER_URL": "https://sepolia-explorer.giwa.io",
+    "INDEXER_SUPABASE_URL": "https://lunvlqskwzcqghpoqrpe.supabase.co"
+  },
   "images": {
     // Backs next/image optimization (/_next/image).
     "binding": "IMAGES"

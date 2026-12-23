@@ -9,9 +9,23 @@ import {
   type PointsApiResponse,
   type PointScope,
 } from "../points";
+import { SNAPSHOTS_ENABLED, mergeLeaderboard, snapshots } from "../snapshot-client";
+import { POINTS_INTERVAL_SECONDS, type PointsSnapshot } from "../snapshot";
+import { fromSnapshot } from "./snapshot";
+
+/**
+ * Every points request that is not a snapshot runs the Worker, whose free plan
+ * allows 100k requests a day, so wallets poll at the indexer's points cadence.
+ * React Query does not poll in background tabs.
+ */
+const POINTS_REFRESH_MS = SNAPSHOTS_ENABLED ? POINTS_INTERVAL_SECONDS * 1000 : 30_000;
 
 async function fetchPoints(wallet: string): Promise<PointsApiResponse> {
-  const params = new URLSearchParams({ wallet, sync: "1" });
+  const params = new URLSearchParams({
+    wallet,
+    // The indexer feeds the ledger; without it, page views trigger the sync.
+    sync: SNAPSHOTS_ENABLED ? "0" : "1",
+  });
   const response = await fetch(`/api/marketplace/points?${params.toString()}`, {
     signal: AbortSignal.timeout(15_000),
   });
@@ -20,6 +34,25 @@ async function fetchPoints(wallet: string): Promise<PointsApiResponse> {
     throw new Error(body.error || `Could not load points (HTTP ${response.status})`);
   }
   return body as PointsApiResponse;
+}
+
+/** points.json, unless Supabase has not been set up (the API explains that). */
+async function pointsSnapshot(): Promise<PointsSnapshot | undefined> {
+  const points = await snapshots.points();
+  return points.scopes.length > 0 ? points : undefined;
+}
+
+function loadPointsConfig(): Promise<PointsApiResponse> {
+  return fromSnapshot<PointsApiResponse>(async () => {
+    const points = await pointsSnapshot();
+    if (!points) return undefined;
+    return {
+      scopes: points.scopes as PointsApiResponse["scopes"],
+      rules: points.rules as PointsApiResponse["rules"],
+      wallet: null,
+      events: [],
+    };
+  }, fetchPointsConfig);
 }
 
 async function fetchPointsConfig(): Promise<PointsApiResponse> {
@@ -41,10 +74,10 @@ async function fetchPointsConfig(): Promise<PointsApiResponse> {
 export function usePointsConfig() {
   return useQuery({
     queryKey: ["market", "points", "config"],
-    staleTime: 60_000,
+    staleTime: SNAPSHOTS_ENABLED ? POINTS_REFRESH_MS : 60_000,
     refetchOnWindowFocus: true,
     retry: 1,
-    queryFn: fetchPointsConfig,
+    queryFn: loadPointsConfig,
   });
 }
 
@@ -91,10 +124,10 @@ export function usePointReward(
 export function useMarketplacePoints(wallet?: string | null) {
   const normalized = wallet?.toLowerCase();
   return useQuery({
-    queryKey: ["market", "points", normalized ?? "none"],
+    queryKey: ["market", "points", "wallet", normalized ?? "none"],
     enabled: Boolean(normalized) && IS_MARKETPLACE_CONFIGURED,
-    staleTime: 30_000,
-    refetchInterval: 30_000,
+    staleTime: POINTS_REFRESH_MS,
+    refetchInterval: POINTS_REFRESH_MS,
     refetchOnWindowFocus: true,
     retry: 1,
     queryFn: () => fetchPoints(normalized!),
@@ -102,11 +135,41 @@ export function useMarketplacePoints(wallet?: string | null) {
 }
 
 const LEADERBOARD_PAGE_SIZE = 20;
+/** Pages points.json covers (its 100 best wallets). */
+const SNAPSHOT_PAGES = 5;
 
-async function fetchPointsLeaderboard(page: number): Promise<PointLeaderboardResponse> {
+/**
+ * One leaderboard page. The first five come from points.json. The sixth is
+ * read live as rows 81-120: a wallet that crossed rank 100 since the snapshot
+ * is then in the overlap instead of missing from both. mergeLeaderboard drops
+ * the duplicates.
+ */
+function loadLeaderboardPage(page: number): Promise<PointLeaderboardResponse> {
+  if (!SNAPSHOTS_ENABLED) return fetchPointsLeaderboard(page);
+  if (page <= SNAPSHOT_PAGES) {
+    return fromSnapshot(async () => {
+      const points = await pointsSnapshot();
+      if (!points) return undefined;
+      const end = page * LEADERBOARD_PAGE_SIZE;
+      return {
+        data: points.leaderboard.slice(end - LEADERBOARD_PAGE_SIZE, end),
+        total: points.total,
+        page,
+        limit: LEADERBOARD_PAGE_SIZE,
+        hasMore: end < points.total,
+      };
+    }, () => fetchPointsLeaderboard(page));
+  }
+  if (page === SNAPSHOT_PAGES + 1) {
+    return fetchPointsLeaderboard(3, 2 * LEADERBOARD_PAGE_SIZE).then((overlap) => ({ ...overlap, page }));
+  }
+  return fetchPointsLeaderboard(page);
+}
+
+async function fetchPointsLeaderboard(page: number, limit = LEADERBOARD_PAGE_SIZE): Promise<PointLeaderboardResponse> {
   const params = new URLSearchParams({
     page: String(page),
-    limit: String(LEADERBOARD_PAGE_SIZE),
+    limit: String(limit),
   });
   const response = await fetch(`/api/marketplace/points/leaderboard?${params.toString()}`, {
     signal: AbortSignal.timeout(15_000),
@@ -123,17 +186,19 @@ export function usePointsLeaderboard(enabled = true) {
   const query = useInfiniteQuery({
     queryKey: ["market", "points", "leaderboard"],
     enabled,
-    staleTime: 20_000,
-    refetchInterval: enabled ? 30_000 : false,
+    staleTime: SNAPSHOTS_ENABLED ? POINTS_REFRESH_MS : 20_000,
+    refetchInterval: enabled ? POINTS_REFRESH_MS : false,
     refetchOnWindowFocus: true,
     retry: 1,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => fetchPointsLeaderboard(pageParam),
+    queryFn: ({ pageParam }) => loadLeaderboardPage(pageParam),
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
 
   const pages = query.data?.pages;
-  const entries = pages?.flatMap((page) => page.data) ?? [];
+  const entries = SNAPSHOTS_ENABLED
+    ? mergeLeaderboard(pages?.map((page) => page.data) ?? [])
+    : pages?.flatMap((page) => page.data) ?? [];
 
   return {
     entries,

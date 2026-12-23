@@ -8,7 +8,9 @@ import { IS_MARKETPLACE_CONFIGURED } from "./config";
 import { marketCollectionsQueryOptions } from "./hooks/collections";
 import { MARKET_FEED_SIZE, activityFeedQueryOptions, marketSalesQueryOptions } from "./hooks/activity";
 import { collectionListingsQuery, collectionOffersQuery } from "./hooks/orders";
+import { marketSnapshotQuery } from "./hooks/snapshot";
 import { salesLookback } from "./rankings";
+import { SNAPSHOTS_ENABLED } from "./snapshot-client";
 import type { MarketCollection } from "./types";
 
 /** Two hovers in a row (mouse + focus) should not fire two scans. */
@@ -34,6 +36,12 @@ export function prefetchMarketplace(queryClient: QueryClient): void {
   if (!client) return;
   void queryClient.prefetchQuery(marketSalesQueryOptions(client, salesLookback("24h")));
   void queryClient.prefetchQuery(activityFeedQueryOptions(client, MARKET_FEED_SIZE));
+  if (SNAPSHOTS_ENABLED) {
+    // Floors, offers and counts of every collection are in the same file.
+    void queryClient.prefetchQuery(marketCollectionsQueryOptions(client));
+    void queryClient.prefetchQuery(marketSnapshotQuery);
+    return;
+  }
   // The floor / top offer / listed columns need every open order of every
   // collection. Start them as soon as the registry answers, so the table is
   // already warm by the time the click lands.
