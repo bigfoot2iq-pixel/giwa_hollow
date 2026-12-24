@@ -79,6 +79,7 @@ in the repo for a future deliberate re-enable. See
 | `/faucet` | Links to GIWA + Nodit faucets, add-network button, chain params |
 | `/trade` | Buy/sell ARIWA against the live AMM pool |
 | `/marketplace` | NFT marketplace: explore collections, recent activity |
+| `/marketplace/activity` | Sales, listings and offers across every collection |
 | `/marketplace/[slug]` | Collection: items (traits, price, currency filters, sweep), offers, activity |
 | `/marketplace/[slug]/[tokenId]` | Item: buy, cart, offers, list/edit/cancel, transfer, history |
 | `/profile` | Balances plus marketplace: collected (bulk list), listings, offers made/received, activity, proceeds. `?address=` opens another collector |
@@ -129,7 +130,10 @@ admin inbox show a "not set up" state.
   listing, item offer, collection offer, transfer, mint) with a points amount. ARIWA token
   rules can only belong to the `ariwa` pool. Within its interval a wallet earns each
   activity rule once; extra activity for that rule in the interval is not awarded again,
-  and activity older than the interval is ignored. The migration seeds starter test rules
+  and activity older than the interval is ignored. Offers and listings are awarded by the
+  indexer only, once they have been open for an hour or were accepted or sold
+  (`POINTS_HOLD_SECONDS`); offers below 10% of the floor in their currency earn nothing
+  (`POINTS_MIN_OFFER_PERCENT`, both in `lib/marketplace/snapshot.ts`). The migration seeds starter test rules
   of 200 points per buy and 100 per sell in both pools. The server scans marketplace,
   collection and swap-pool logs inside each interval and inserts each log
   (`txHash:logIndex`) once, so a sale's settlement transfer is not double-counted as a

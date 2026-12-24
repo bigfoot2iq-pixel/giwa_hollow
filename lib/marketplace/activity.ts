@@ -24,11 +24,20 @@ import {
   MARKETPLACE_DEPLOY_BLOCK,
   MARKETPLACE_INDEXER,
 } from "./config";
+import type { ActivityGroup } from "./activity-groups";
 import { salesScanStart } from "./rankings";
 import type { ActivityItem } from "./types";
 
 export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as Hex;
 export const SALE_TOPIC = encodeEventTopics({ abi: AriwaMarketplaceABI, eventName: "Sale" })[0] as Hex;
+const eventTopic = (eventName: "Listed" | "ListingCancelled" | "OfferMade" | "OfferCancelled") =>
+  encodeEventTopics({ abi: AriwaMarketplaceABI, eventName })[0] as Hex;
+/** The explorer filters on one event signature per request. */
+const GROUP_TOPICS: Record<ActivityGroup, readonly Hex[]> = {
+  sale: [SALE_TOPIC],
+  listing: [eventTopic("Listed"), eventTopic("ListingCancelled")],
+  offer: [eventTopic("OfferMade"), eventTopic("OfferCancelled")],
+};
 const COLLECTION_OFFER_TOKEN_ID = (1n << 256n) - 1n;
 const RPC_CHUNK = 10_000n;
 const MAX_EXPLORER_PAGES = 8;
@@ -135,10 +144,10 @@ async function explorerLogsPage(
       timeStamp: string;
     }> | string;
   };
-  // "No logs found" comes back as status 0 with an empty/str result.
+  // "No logs found" is status 0 too, but with an empty list. Anything without a
+  // list is a failure (rate limit, timeout): showing it as "no activity" would lie.
   if (!Array.isArray(body.result)) {
     if (body.message && /no (records|logs) found/i.test(body.message)) return { logs: [], next: null };
-    if (body.status === "0") return { logs: [], next: null };
     throw new Error(body.message || "Explorer logs unavailable");
   }
 
@@ -465,6 +474,8 @@ export interface ActivityFilter {
   tokenId?: bigint;
   /** Only events where this account is buyer, seller or bidder. */
   account?: Address;
+  /** Only this group, however many other events are newer. */
+  group?: ActivityGroup;
 }
 
 function decodeActivity(logs: RawLog[], filter: ActivityFilter): ActivityItem[] {
@@ -616,15 +627,25 @@ export async function fetchMarketActivity(
   client: PublicClient | undefined,
   filter: ActivityFilter,
 ): Promise<ActivityItem[]> {
+  const signatures = filter.group ? GROUP_TOPICS[filter.group] : [null];
+  const lists = await Promise.all(signatures.map((signature) => fetchEventActivity(client, filter, signature)));
+  return lists.length === 1 ? lists[0] : lists.flat().sort(sortNewest).slice(0, MARKET_ACTIVITY_LIMIT);
+}
+
+async function fetchEventActivity(
+  client: PublicClient | undefined,
+  filter: ActivityFilter,
+  signature: Hex | null,
+): Promise<ActivityItem[]> {
   if (!MARKETPLACE_ADDRESS) return [];
-  const topics: (Hex | null)[] = [null];
+  const topics: (Hex | null)[] = [signature];
   if (filter.collection) {
     topics.push(addressTopic(filter.collection));
     if (filter.tokenId !== undefined) topics.push(uintTopic(filter.tokenId));
   }
   const query: LogQuery = {
     address: MARKETPLACE_ADDRESS,
-    topics: topics.length > 1 ? topics : [],
+    topics: topics.length > 1 || signature ? topics : [],
     fromBlock: MARKETPLACE_DEPLOY_BLOCK,
   };
 

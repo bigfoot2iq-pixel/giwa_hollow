@@ -100,7 +100,7 @@ export interface BookSnapshot extends SnapshotHeader {
   /** Every open listing: no 5,000 cap. */
   listings: ListingRow[];
   offers: OfferRow[];
-  /** Newest events of the collection, newest first (30). */
+  /** Newest first: the latest 30 sales, 30 listing and 30 offer events. */
   activity: SnapshotActivity[];
 }
 
@@ -151,6 +151,14 @@ export interface PointsSnapshot {
  * event_key, so a retried batch is safe. Returns the number of awards.
  */
 export const POINTS_INGEST_RPC = "marketplace_points_ingest";
+
+/**
+ * Offers and listings cost next to nothing to make and cancel, so they earn
+ * points only after staying open this long, or once they are accepted or sold.
+ */
+export const POINTS_HOLD_SECONDS = 3_600;
+/** An offer below this share of the cheapest listing in its currency earns nothing. */
+export const POINTS_MIN_OFFER_PERCENT = 10;
 
 /** One element of the operation's `events` argument. */
 export interface PointsIngestEvent {

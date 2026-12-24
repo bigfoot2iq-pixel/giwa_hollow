@@ -830,6 +830,7 @@ function HowItWorks() {
             {[
               "Points are an off-chain wallet ledger, not an on-chain token — there is no claim step and no gas to collect them.",
               "A sale credits the buyer with the Buy rule and the seller with the Sell rule. The sale's settlement transfer is not counted as a separate transfer.",
+              "Offers and listings earn their points after staying open for 1 hour, or as soon as they are accepted or sold. Cancel sooner and they earn nothing. An offer must be at least 10% of the floor price.",
               "Buying and selling the ARIWA token on the trade desk counts in the ARIWA pool only, alongside ARIWA collection activity.",
               "New awards refresh automatically after activity is indexed; give it a moment after your transaction confirms, then check your balance here.",
             ].map((line) => (

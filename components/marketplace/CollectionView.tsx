@@ -41,13 +41,12 @@ import {
   useCollectionTokenIds,
   useOwnedTokens,
 } from "@/lib/marketplace/hooks/tokens";
-import { useMarketActivity } from "@/lib/marketplace/hooks/activity";
 import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import { useGridColumnCount, useProgressiveReveal } from "@/lib/marketplace/hooks/reveal";
 import { matchesTraits, type TraitSelection } from "@/lib/marketplace/manifest";
 import { useCart } from "@/lib/marketplace/cart";
 import type { MarketCollection, MarketListing, MarketOffer, TokenMeta } from "@/lib/marketplace/types";
-import { ActivityTable } from "./ActivityTable";
+import { MarketActivity } from "./ActivityTable";
 import { CollectionHeader } from "./CollectionHeader";
 import { AcceptOfferDialog, CheckoutDialog, ItemImage, OfferDialog, PickTile, toDialogItem, type DialogItem } from "./dialogs";
 import { NftCard, NftCardSkeleton } from "./NftCard";
@@ -230,7 +229,7 @@ function CollectionScreen({ collection, collections }: { collection: MarketColle
             onMakeOffer={() => setOfferOpen(true)}
           />
         )}
-        {tab === "activity" && <CollectionActivity collection={collection} collections={collections} viewer={address} />}
+        {tab === "activity" && <MarketActivity collection={collection} collections={collections} viewer={address} />}
       </div>
 
       {offerOpen && (
@@ -1033,26 +1032,5 @@ function CollectionOffersPanel({
         />
       )}
     </div>
-  );
-}
-
-function CollectionActivity({
-  collection,
-  collections,
-  viewer,
-}: {
-  collection: MarketCollection;
-  collections: MarketCollection[];
-  viewer?: Address;
-}) {
-  const activity = useMarketActivity({ collection: collection.address });
-  return (
-    <ActivityTable
-      items={activity.data}
-      isLoading={activity.isLoading}
-      isError={activity.isError}
-      collections={collections}
-      viewer={viewer}
-    />
   );
 }

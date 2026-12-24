@@ -23,7 +23,7 @@ import {
   bookSnapshotKey,
 } from "../marketplace/snapshot.ts";
 import { decodeLogs, TOPIC, type RpcLog, type Sources } from "./decode.ts";
-import { pointsEvents, type PointsConfig } from "./points.ts";
+import { holdOrders, pointsEvents, releaseOrders, type PointsConfig } from "./points.ts";
 import { bookBody, marketBody, pointsBody, salesBody } from "./publish.ts";
 import { CALLS, decodeListingPage, decodeListingStatus, decodeOfferPage, ethCall, hex, Rpc, type Fetch } from "./rpc.ts";
 import {
@@ -216,6 +216,11 @@ export class Engine {
         await this.optional("collection stats", () => this.stats(state, tick, rpc));
       }
     }
+    if (caughtUp && meta.held) {
+      // A listing missing from the book expired, so it was open to the end.
+      const dead = (id: string, address: string) => state.book(address).listings.get(id)?.hidden ?? false;
+      this.queuePoints(meta, tick, releaseOrders(meta.held, tick.now, dead));
+    }
     const checking = Object.keys(meta.recheck).some((address) => findCollection(meta, address)?.enabled);
     if (caughtUp && !checking) meta.live = true;
 
@@ -361,7 +366,16 @@ export class Engine {
     for (const address of applyEvents(state, events, config.marketplace).changed) tick.changed.add(address);
 
     if (!recent || !this.deps.points) return;
-    const points = pointsEvents(events, config, tick.now - POINTS_WINDOW_SECONDS);
+    const since = tick.now - POINTS_WINDOW_SECONDS;
+    const floor = (address: string, currency: string) =>
+      findCollection(meta, address)?.floors.find((row) => row[3] === currency)?.[4];
+    this.queuePoints(meta, tick, [
+      ...pointsEvents(events, config, since),
+      ...holdOrders((meta.held ??= {}), events, config, since, floor),
+    ]);
+  }
+
+  private queuePoints(meta: Meta, tick: Tick, points: PointsIngestEvent[]): void {
     if (!points.length) return;
     if (meta.outbox + points.length > MAX_OUTBOX_EVENTS) {
       this.warn(`points queue is full, dropped ${points.length} events`);

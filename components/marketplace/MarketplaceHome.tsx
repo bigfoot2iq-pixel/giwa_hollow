@@ -537,7 +537,7 @@ function RecentSales({ collections }: { collections: MarketCollection[] }) {
           <h2 className="mt-3 font-header text-2xl font-extrabold tracking-[-0.03em] text-ink">Latest activity</h2>
         </div>
         <Link
-          href="/marketplace/ariwa?tab=activity"
+          href="/marketplace/activity"
           className="inline-flex shrink-0 items-center gap-1.5 pt-1 text-[12px] font-semibold text-iris-deep transition hover:underline"
         >
           View all
@@ -570,6 +570,7 @@ function ActivityRow({
 }) {
   const manifest = useCollectionManifest(collection);
   const { meta } = useTokenMeta(collection, item.tokenId ?? undefined, manifest.data, manifest.isError);
+  const now = useNow();
   if (!collection || item.tokenId === null) return null;
   return (
     <li>
@@ -577,7 +578,7 @@ function ActivityRow({
         <NftImage sources={[meta?.thumbnail, meta?.image]} alt="" className="size-11 shrink-0 rounded-xl" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[12.5px] font-semibold text-ink">{meta?.name ?? `${collection.meta.name} #${item.tokenId}`}</p>
-          <p className="text-[10.5px] text-ink-mute">{item.kind === "sale" ? "Sold" : "Listed"} · {timeAgo(item.timestamp)}</p>
+          <p className="text-[10.5px] text-ink-mute">{item.kind === "sale" ? "Sold" : "Listed"} · {timeAgo(item.timestamp, now)}</p>
         </div>
         {item.price !== undefined && item.currency && (
           <PriceTag amount={item.price} currency={currencyOf(registry, item.currency)} className="text-[12.5px] font-bold text-ink" />

@@ -1,9 +1,11 @@
 "use client";
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import type { Address, PublicClient } from "viem";
 import { fetchActivityFeed, fetchMarketActivity, fetchMarketSales, fetchTokenTransfers, mergeActivity } from "../activity";
+import { joinActivity, thinGroups, type ActivityGroup } from "../activity-groups";
 import { IS_MARKETPLACE_CONFIGURED } from "../config";
 import { useCachedValue, writeCache } from "../persistence";
 import { deserializeSales, salesCacheKey, serializeSales, type CachedSale } from "../sales-cache";
@@ -30,6 +32,8 @@ export function useMarketActivity(filter: {
     ],
     enabled: IS_MARKETPLACE_CONFIGURED && filter.enabled !== false,
     refetchInterval: collectionOnly ? pollEvery(30_000, 30_000) : pollDirect(30_000),
+    // Polling stops in a hidden tab; catch up as soon as it is looked at again.
+    refetchOnWindowFocus: true,
     staleTime: 15_000,
     queryFn: () => {
       const direct = () =>
@@ -47,6 +51,50 @@ export function useMarketActivity(filter: {
       }, direct);
     },
   });
+}
+
+/** Rows of a group that fill the first screen of an activity table. */
+const ENOUGH_ROWS = 10;
+
+/**
+ * A collection's activity, or the whole marketplace's, for a table filtered to
+ * `active` groups (none: everything). The shared window is short and offers are
+ * free to make, so when it holds too few rows of a wanted group, that group is
+ * read by its own event signature.
+ */
+export function useActivityTable(collection: Address | undefined, active: readonly ActivityGroup[]) {
+  const client = usePublicClient();
+  const base = useMarketActivity({ collection });
+  const wanted: readonly ActivityGroup[] = active.length ? active : ["sale", "listing"];
+  const missing = base.isPending ? [] : thinGroups(base.data ?? [], wanted, ENOUGH_ROWS);
+  const extra = useQueries({
+    queries: missing.map((group) => ({
+      queryKey: ["market", "activity", collection?.toLowerCase() ?? "all", "group", group],
+      enabled: IS_MARKETPLACE_CONFIGURED,
+      refetchInterval: pollDirect(30_000),
+      refetchOnWindowFocus: true,
+      staleTime: 15_000,
+      queryFn: () => fetchMarketActivity(client, { collection, group }),
+    })),
+    combine: (results) => ({
+      lists: results.map((r) => r.data),
+      isLoading: results.some((r) => r.isLoading),
+      isError: results.some((r) => r.isError && !r.data),
+      refetch: () => results.forEach((r) => void r.refetch()),
+    }),
+  });
+  const items = useMemo(() => joinActivity([base.data, ...extra.lists]), [base.data, extra.lists]);
+  return {
+    items,
+    isLoading: base.isLoading,
+    /** Older rows of a wanted group are still on their way. */
+    isLoadingMore: extra.isLoading,
+    isError: (base.isError && !base.data) || extra.isError,
+    refetch: () => {
+      void base.refetch();
+      extra.refetch();
+    },
+  };
 }
 
 /**
@@ -99,6 +147,7 @@ export function activityFeedQueryOptions(client: PublicClient | undefined, feedS
     queryKey: ["market", "activity", "feed", feedSize],
     enabled: IS_MARKETPLACE_CONFIGURED,
     refetchInterval: pollEvery(30_000, 20_000),
+    refetchOnWindowFocus: true,
     staleTime: 15_000,
     queryFn: () =>
       fromSnapshot<ActivityItem[]>(
@@ -124,6 +173,7 @@ export function useTokenHistory(collection: Address | undefined, tokenId: bigint
     queryKey: ["market", "history", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(collection) && tokenId !== undefined,
     refetchInterval: pollDirect(30_000),
+    refetchOnWindowFocus: true,
     staleTime: 15_000,
     queryFn: async () => {
       const [market, transfers] = await Promise.all([

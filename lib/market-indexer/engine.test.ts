@@ -127,6 +127,7 @@ function world() {
     unlist: (id: number, token: number, seller = ALICE) => emit(MARKET, [TOPIC.listingCancelled, t(NFT), t(token), t(id)], words(seller)),
     offer: (id: number, token: bigint, price: number, quantity = 1, expiry = T0 + 10_000_000) =>
       emit(MARKET, [TOPIC.offerMade, t(NFT), t(token), t(id)], words(BOB, ETH, price, quantity, expiry)),
+    cancelOffer: (id: number, token: bigint) => emit(MARKET, [TOPIC.offerCancelled, t(NFT), t(token), t(id)], words(BOB)),
     transfer: (from: string, to: string, token: number) => emit(NFT, [TOPIC.transfer, t(from), t(to), t(token)]),
     sale(token: number, price: number, listing: number, offer: number, seller = ALICE, buyer = BOB) {
       emit(NFT, [TOPIC.transfer, t(seller), t(buyer), t(token)]);
@@ -164,6 +165,20 @@ test("indexer: relisting, sales and cancels leave the right book and totals", as
   assert.equal(c.metadata, "{}");
   assert.equal(w.book().activity[0].kind, "sale");
   for (const tier of Object.values(w.sales().tiers)) assert.deepEqual(tier.map((b) => [b[3], b[4]]), [["400", 1]]);
+});
+
+test("indexer: offer churn does not push sales and listings out of the activity", async () => {
+  const w = world();
+  w.list(1, 7, 500);
+  w.list(2, 8, 400);
+  w.sale(8, 400, 2, 0);
+  await w.settle();
+  for (let i = 0; i < 80; i++) w.offer(100 + i, 7n, 1);
+  await w.settle();
+  const kinds = w.book().activity.map((a) => a.kind);
+  assert.equal(kinds.filter((k) => k === "offer").length, 30);
+  assert.deepEqual(kinds.slice(-3), ["sale", "listing", "listing"]);
+  assert.equal(w.book().activity[0].offerId, "179");
 });
 
 test("indexer: a collection offer is used up one fill at a time", async () => {
@@ -251,6 +266,7 @@ test("indexer: outages of the RPC, R2 and the database heal by themselves", asyn
   const w = world();
   await w.settle();
   w.list(1, 7, 500);
+  w.swap(CAROL);
   w.flags.rpcDown = true;
   await assert.rejects(w.tick());
   w.flags.rpcDown = false;
@@ -265,7 +281,7 @@ test("indexer: outages of the RPC, R2 and the database heal by themselves", asyn
   await w.settle();
   assert.deepEqual(ids(w.book()), ["1"]);
   assert.equal(w.meta().outbox, 0);
-  assert.equal(w.sent.flat().filter((e) => e.activity === "listing").length, 1);
+  assert.equal(w.sent.flat().filter((e) => e.activity === "token_buy").length, 1);
 });
 
 test("indexer: state saved by an older version is rebuilt from the chain", async () => {
@@ -327,14 +343,80 @@ test("indexer: points go to the right wallets, and a sale is not also a transfer
   w.swap(CAROL);
   await w.settle();
   await w.settle();
+  // Open orders have not earned anything yet; the sold listing has.
+  assert.ok(!w.sent.flat().some((e) => e.activity.endsWith("offer")));
+  w.pass(3_600);
+  await w.settle();
+  await w.settle();
   assert.deepEqual(
     w.sent.flat().map((e) => [e.activity, e.wallet, e.scope, e.collection]),
     [
-      ["mint", CAROL, "ariwa", NFT], ["transfer", CAROL, "ariwa", NFT], ["listing", ALICE, "ariwa", NFT],
-      ["sale", BOB, "ariwa", NFT], ["sell", ALICE, "ariwa", NFT], ["collection_offer", BOB, "ariwa", NFT],
-      ["offer", BOB, "ariwa", NFT], ["token_buy", CAROL, "ariwa", TOKEN],
+      ["mint", CAROL, "ariwa", NFT], ["transfer", CAROL, "ariwa", NFT],
+      ["sale", BOB, "ariwa", NFT], ["sell", ALICE, "ariwa", NFT], ["token_buy", CAROL, "ariwa", TOKEN],
+      ["listing", ALICE, "ariwa", NFT], ["collection_offer", BOB, "ariwa", NFT], ["offer", BOB, "ariwa", NFT],
     ],
   );
+});
+
+const earnedBy = (w: ReturnType<typeof world>, activity: string) => w.sent.flat().filter((e) => e.activity === activity);
+
+test("points: an order cancelled within the hour earns nothing, a later cancel keeps the points", async () => {
+  const w = world();
+  w.offer(1, 7n, 50);
+  w.cancelOffer(1, 7n);
+  w.list(1, 8, 500);
+  w.unlist(1, 8);
+  w.offer(2, 9n, 60);
+  const made = w.now();
+  w.pass(3_700);
+  w.cancelOffer(2, 9n); // Before any run could release it.
+  await w.settle();
+  await w.settle();
+  assert.equal(earnedBy(w, "listing").length, 0);
+  assert.deepEqual(earnedBy(w, "offer").map((e) => e.timestamp), [made + 3_600]);
+  assert.deepEqual(w.meta().held, {});
+});
+
+test("points: a filled order earns at once, and only once", async () => {
+  const w = world();
+  w.offer(1, ANY, 50, 2);
+  w.sale(7, 50, 0, 1);
+  await w.settle();
+  w.sale(8, 50, 0, 1);
+  w.pass(4_000);
+  await w.settle();
+  await w.settle();
+  assert.equal(earnedBy(w, "collection_offer").length, 1);
+});
+
+test("points: held orders survive a restart", async () => {
+  const w = world();
+  w.list(1, 7, 500);
+  await w.settle();
+  assert.equal(earnedBy(w, "listing").length, 0);
+  w.restart();
+  w.pass(3_600);
+  await w.settle();
+  await w.settle();
+  assert.equal(earnedBy(w, "listing").length, 1);
+});
+
+test("points: tiny offers, short orders and unbuyable listings earn nothing", async () => {
+  const w = world();
+  w.list(1, 7, 1_000);
+  await w.settle();
+  w.offer(1, 7n, 99); // Below 10% of the floor.
+  w.offer(2, 7n, 100);
+  w.offer(3, 7n, 500, 1, w.now() + 600);
+  w.list(2, 8, 5_000);
+  w.invalid.add("2");
+  w.transfer(ALICE, CAROL, 8);
+  w.pass(3_700);
+  await w.settle();
+  await w.settle();
+  await w.settle();
+  assert.equal(earnedBy(w, "offer").length, 1);
+  assert.deepEqual(earnedBy(w, "listing").map((e) => e.token_id), ["7"]);
 });
 
 test("indexer: a disallowed currency hides its orders and allowing it brings them back", async () => {

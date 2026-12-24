@@ -86,17 +86,17 @@ export const POINT_ACTIVITY_META: Record<
   },
   listing: {
     label: "List an item",
-    description: "A seller creates a listing.",
+    description: "A seller's listing stays open for 1 hour, or sells sooner.",
     creditedTo: "Seller",
   },
   offer: {
     label: "Make an item offer",
-    description: "A bidder makes an offer on a single item.",
+    description: "An offer on a single item stays open for 1 hour, or is accepted sooner. It must be at least 10% of the floor.",
     creditedTo: "Bidder",
   },
   collection_offer: {
     label: "Make a collection offer",
-    description: "A bidder makes an offer on any item of a collection.",
+    description: "An offer on any item of a collection stays open for 1 hour, or is accepted sooner. It must be at least 10% of the floor.",
     creditedTo: "Bidder",
   },
   transfer: {
@@ -110,6 +110,9 @@ export const POINT_ACTIVITY_META: Record<
     creditedTo: "Recipient",
   },
 };
+
+/** Awarded by the market indexer after POINTS_HOLD_SECONDS, not when they happen. */
+export const HELD_ACTIVITIES = ["listing", "offer", "collection_offer"] as const satisfies readonly PointActivity[];
 
 export interface PointScopeConfig {
   scope: PointScope;

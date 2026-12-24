@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 import type { Address } from "viem";
 import { cn } from "@/lib/utils/cn";
-import { currencyOf, useCurrencies } from "@/lib/marketplace/hooks/collections";
+import { foldCancelledOffers, GROUP_KINDS, type ActivityGroup } from "@/lib/marketplace/activity-groups";
+import { useActivityTable } from "@/lib/marketplace/hooks/activity";
+import { currencyOf, useCurrencies, useNow } from "@/lib/marketplace/hooks/collections";
 import { txUrl } from "@/lib/marketplace/hooks/flow";
 import { formatTokenId, timeAgo } from "@/lib/marketplace/format";
 import { fillTemplate, resolveMediaUrl } from "@/lib/marketplace/metadata";
@@ -36,9 +38,9 @@ const KIND: Record<ActivityKind, { label: string; icon: typeof Tag; tone: string
 };
 
 const FILTERS = [
-  { id: "sale", label: "Sales", kinds: ["sale"] },
-  { id: "listing", label: "Listings", kinds: ["listing", "listing_cancelled"] },
-  { id: "offer", label: "Offers", kinds: ["offer", "collection_offer", "offer_cancelled"] },
+  { id: "sale", label: "Sales", kinds: GROUP_KINDS.sale },
+  { id: "listing", label: "Listings", kinds: GROUP_KINDS.listing },
+  { id: "offer", label: "Offers", kinds: GROUP_KINDS.offer },
   { id: "transfer", label: "Transfers", kinds: ["transfer", "mint"] },
 ] as const;
 
@@ -74,6 +76,8 @@ function ItemCell({ item, collections }: { item: ActivityItem; collections: Map<
 }
 
 function TxTime({ item }: { item: ActivityItem }) {
+  // A poll that finds nothing new does not re-render the row, so the label needs its own clock.
+  const now = useNow();
   return (
     <a
       href={txUrl(item.txHash)}
@@ -82,7 +86,7 @@ function TxTime({ item }: { item: ActivityItem }) {
       className="inline-flex items-center gap-1 whitespace-nowrap text-ink-mute transition hover:text-iris-deep"
       title={item.timestamp ? new Date(item.timestamp * 1000).toLocaleString() : undefined}
     >
-      {item.timestamp ? timeAgo(item.timestamp) : "—"}
+      {item.timestamp ? timeAgo(item.timestamp, now) : "—"}
       <ArrowUpRight className="size-3" />
     </a>
   );
@@ -167,6 +171,10 @@ export function ActivityTable({
   allowTransfers = false,
   layout = "table",
   maxHeightClassName,
+  onFilterChange,
+  isLoadingMore = false,
+  foldCancelled = false,
+  onRetry,
 }: {
   items: ActivityItem[] | undefined;
   isLoading: boolean;
@@ -179,17 +187,25 @@ export function ActivityTable({
   layout?: "table" | "list";
   /** Tailwind max-height (e.g. "max-h-96") that caps the card and adds a scrollbar. */
   maxHeightClassName?: string;
+  /** Called with the selected filters, for callers that load each group on demand. */
+  onFilterChange?: (groups: ActivityGroup[]) => void;
+  /** More rows for the selected filters are on their way. */
+  isLoadingMore?: boolean;
+  /** Leave cancelled offers out of the unfiltered view, with a control to show them. */
+  foldCancelled?: boolean;
+  onRetry?: () => void;
 }) {
   const { registry } = useCurrencies();
   const [active, setActive] = useState<Set<FilterId>>(new Set());
   // Paint the latest 10 rows first; "Show more" adds another 10 on demand.
   const [limit, setLimit] = useState(10);
+  const [showCancelled, setShowCancelled] = useState(false);
   const byAddress = useMemo(
     () => new Map(collections.map((c) => [c.address.toLowerCase(), c])),
     [collections],
   );
 
-  const filtered = useMemo(() => {
+  const { items: filtered, hidden } = useMemo(() => {
     // Always show the latest activity first, regardless of source ordering.
     const list = [...(items ?? [])].sort(
       (a, b) =>
@@ -200,18 +216,22 @@ export function ActivityTable({
             ? -1
             : 1),
     );
-    if (active.size === 0) return list;
+    if (active.size === 0) return foldCancelled && !showCancelled ? foldCancelledOffers(list) : { items: list, hidden: 0 };
     const kinds = new Set<string>(FILTERS.filter((f) => active.has(f.id)).flatMap((f) => [...f.kinds]));
-    return list.filter((item) => kinds.has(item.kind));
-  }, [items, active]);
+    return { items: list.filter((item) => kinds.has(item.kind)), hidden: 0 };
+  }, [items, active, foldCancelled, showCancelled]);
 
-  const toggle = (id: FilterId) =>
-    setActive((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const select = (next: Set<FilterId>) => {
+    setActive(next);
+    setLimit(10);
+    onFilterChange?.([...next].filter((id): id is ActivityGroup => id !== "transfer"));
+  };
+  const toggle = (id: FilterId) => {
+    const next = new Set(active);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    select(next);
+  };
 
   return (
     <div>
@@ -233,20 +253,43 @@ export function ActivityTable({
           </button>
         ))}
         {active.size > 0 && (
-          <button type="button" onClick={() => setActive(new Set())} className="px-2 text-[11px] font-medium text-iris-deep hover:underline">
+          <button type="button" onClick={() => select(new Set())} className="px-2 text-[11px] font-medium text-iris-deep hover:underline">
             Clear
+          </button>
+        )}
+        {foldCancelled && active.size === 0 && (hidden > 0 || showCancelled) && (
+          <button
+            type="button"
+            aria-pressed={showCancelled}
+            onClick={() => setShowCancelled((v) => !v)}
+            className="ml-auto px-2 text-[11px] font-medium text-ink-mute transition hover:text-ink"
+          >
+            {showCancelled ? "Hide cancelled offers" : "Show cancelled offers"}
           </button>
         )}
       </div>
 
-      {isLoading ? (
+      {isLoading || (isLoadingMore && filtered.length === 0) ? (
         <div className="flex items-center justify-center gap-2 py-16 text-[12px] text-ink-mute">
           <Loader2 className="size-4 animate-spin" /> Reading activity from GIWA…
         </div>
-      ) : isError ? (
-        <EmptyState title="Activity is unavailable" body="The GIWA explorer did not answer. Try again in a moment." />
+      ) : isError && filtered.length === 0 ? (
+        <EmptyState
+          title="Activity is unavailable"
+          body="The GIWA explorer did not answer. Try again in a moment."
+          action={
+            onRetry && (
+              <button type="button" onClick={onRetry} className="btn-soft h-10! px-4! text-[12px]!">
+                Try again
+              </button>
+            )
+          }
+        />
       ) : filtered.length === 0 ? (
-        <EmptyState title="No activity yet" body="Sales, listings and offers will show up here as they happen." />
+        <EmptyState
+          title={active.size > 0 ? "Nothing here yet" : "No activity yet"}
+          body={active.size > 0 ? "No events match these filters." : "Sales, listings and offers will show up here as they happen."}
+        />
       ) : (
         <div
           className={cn(
@@ -332,5 +375,32 @@ export function ActivityTable({
         </div>
       )}
     </div>
+  );
+}
+
+/** The live activity of one collection, or of the whole marketplace. */
+export function MarketActivity({
+  collection,
+  collections,
+  viewer,
+}: {
+  collection?: MarketCollection;
+  collections: MarketCollection[];
+  viewer?: Address;
+}) {
+  const [groups, setGroups] = useState<ActivityGroup[]>([]);
+  const activity = useActivityTable(collection?.address, groups);
+  return (
+    <ActivityTable
+      items={activity.items}
+      isLoading={activity.isLoading}
+      isLoadingMore={activity.isLoadingMore}
+      isError={activity.isError}
+      onRetry={activity.refetch}
+      collections={collections}
+      viewer={viewer}
+      onFilterChange={setGroups}
+      foldCancelled
+    />
   );
 }

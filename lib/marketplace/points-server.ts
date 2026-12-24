@@ -26,6 +26,7 @@ import {
 import { parseCollectionMetadata } from "./metadata";
 import {
   DEFAULT_POINT_WINDOW_HOURS,
+  HELD_ACTIVITIES,
   POINT_BALANCES_VIEW,
   POINT_EVENTS_TABLE,
   POINT_RULES_TABLE,
@@ -351,6 +352,9 @@ export async function syncMarketplacePoints(
 
   try {
     const needed = new Set<PointActivity>(activeRules.map((rule) => rule.activity));
+    // These must stay open for a while first, which only the market indexer
+    // tracks. Awarding them here would pay for offers cancelled a second later.
+    for (const activity of HELD_ACTIVITIES) needed.delete(activity);
     const client = serverClient();
 
     // Scan the widest active rolling interval. Block lookups are rounded to the
@@ -392,15 +396,12 @@ export async function syncMarketplacePoints(
       ...(toBlock !== null ? { toBlock } : {}),
     };
 
-    // Marketplace events: Sale, Listed and OfferMade (decoded into item and
-    // collection offers). A Sale log can award both sides of the trade: the
+    // Marketplace events. A Sale log can award both sides of the trade: the
     // buyer under `sale` and the seller under `sell`. Sale logs are also read
     // when transfer rules exist so sale settlement transfers are excluded.
     const fetchSale = needed.has("sale") || needed.has("sell") || needed.has("transfer");
-    const marketQueries: Array<{ eventName: "Sale" | "Listed" | "OfferMade"; enabled: boolean }> = [
+    const marketQueries: Array<{ eventName: "Sale"; enabled: boolean }> = [
       { eventName: "Sale", enabled: fetchSale },
-      { eventName: "Listed", enabled: needed.has("listing") },
-      { eventName: "OfferMade", enabled: needed.has("offer") || needed.has("collection_offer") },
     ];
 
     for (const query of marketQueries) {
@@ -422,12 +423,6 @@ export async function syncMarketplacePoints(
         if (item.kind === "sale") {
           if (needed.has("sale")) kinds.push("sale");
           if (needed.has("sell")) kinds.push("sell");
-        } else if (item.kind === "listing" && needed.has("listing")) {
-          kinds.push("listing");
-        } else if (item.kind === "offer" && needed.has("offer")) {
-          kinds.push("offer");
-        } else if (item.kind === "collection_offer" && needed.has("collection_offer")) {
-          kinds.push("collection_offer");
         }
         if (kinds.length === 0) continue;
         const timestamp = item.timestamp || log.timestamp || 0;

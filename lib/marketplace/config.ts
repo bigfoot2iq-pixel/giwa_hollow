@@ -66,7 +66,7 @@ export function isAriwaCollection(collection: { address: string; slug: string })
 }
 
 /** Route segments under /marketplace that can never be a collection slug. */
-export const RESERVED_SLUGS = new Set(["request", "collections", "account", "admin", "new", "api"]);
+export const RESERVED_SLUGS = new Set(["request", "collections", "activity", "account", "admin", "new", "api"]);
 
 export const BPS = 10_000;
 

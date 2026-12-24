@@ -7,8 +7,11 @@
  * 5,000-listing book is then mostly splitting and joining strings.
  */
 import type { ListingRow, OfferRow, SalesBucket, SnapshotActivity } from "../marketplace/snapshot.ts";
+import { newestPerGroup } from "../marketplace/activity-groups.ts";
 import type { MarketEvent } from "./decode.ts";
+import type { HeldAwards } from "./points.ts";
 
+/** Kept per group (sales, listings, offers), so cheap offers cannot push out the sales. */
 export const ACTIVITY_ROWS = 30;
 export const FEED_ROWS = 30;
 
@@ -99,6 +102,8 @@ export interface Meta {
   ran: { market: number; sales: number; flush: number; points: number; stats: number; reconcile: number };
   /** Point events waiting to be sent. */
   outbox: number;
+  /** Offers and listings that must stay open longer to earn points. Missing in older saved state. */
+  held?: HeldAwards;
   day: number;
   /** R2 writes and storage rows written on `day`. */
   puts: number;
@@ -241,6 +246,9 @@ export function recheckAll(state: State, address: string, currency?: string): vo
   const queued = state.meta.recheck[address];
   if (ids.length || queued) state.meta.recheck[address] = [...new Set([...(queued ?? []), ...ids])];
 }
+
+/** toActivity writes `kind` first, so it can be read without parsing the row. */
+const activityKind = (line: string) => line.slice(9, line.indexOf('"', 9));
 
 function toActivity(event: MarketEvent): SnapshotActivity | null {
   const at = { tx: event.tx, block: event.block, logIndex: event.logIndex, time: event.time };
@@ -385,8 +393,8 @@ export function applyEvents(state: State, events: readonly MarketEvent[], market
   // Every order-book change comes from an event that is also an activity row.
   for (const [address, items] of activity) {
     const book = state.book(address);
-    const newest = items.slice(-ACTIVITY_ROWS).reverse().map((entry) => JSON.stringify(entry));
-    book.activity = [...newest, ...book.activity].slice(0, ACTIVITY_ROWS);
+    const newest = newestPerGroup(items.reverse(), (entry) => entry.kind, ACTIVITY_ROWS).map((entry) => JSON.stringify(entry));
+    book.activity = newestPerGroup([...newest, ...book.activity], activityKind, ACTIVITY_ROWS);
     changed.add(address);
   }
   if (feed.length) meta.feed = [...feed.slice(-FEED_ROWS).reverse(), ...meta.feed].slice(0, FEED_ROWS);
