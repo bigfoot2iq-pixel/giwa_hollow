@@ -246,6 +246,7 @@ export function CollectionAvatar({
   name: string;
   className?: string;
 }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   return (
     <span
       className={cn(
@@ -253,9 +254,9 @@ export function CollectionAvatar({
         className,
       )}
     >
-      {src ? (
+      {src && src !== failedSrc ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" className="size-full object-cover" loading="lazy" />
+        <img src={src} alt="" className="size-full object-cover" loading="lazy" onError={() => setFailedSrc(src)} />
       ) : (
         <span className="text-[0.9em]">{name.slice(0, 1).toUpperCase()}</span>
       )}

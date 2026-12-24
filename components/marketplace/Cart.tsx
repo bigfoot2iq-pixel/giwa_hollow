@@ -132,8 +132,9 @@ function CartDrawer() {
         aria-modal="true"
         aria-label="Cart"
         className={cn(
-          "fixed inset-y-0 right-0 z-[85] flex w-full max-w-[420px] flex-col border-l border-ink/10 bg-paper shadow-[-30px_0_80px_-40px_rgba(29,24,38,0.7)] transition-transform duration-300",
-          open ? "translate-x-0" : "translate-x-full",
+          "fixed inset-y-0 right-0 z-[85] flex w-full max-w-[420px] flex-col border-l border-ink/10 bg-paper transition-[transform,box-shadow] duration-300",
+          // No shadow while closed: it would reach back over the edge of the page.
+          open ? "translate-x-0 shadow-[-30px_0_80px_-40px_rgba(29,24,38,0.7)]" : "translate-x-full",
         )}
       >
         <div className="flex items-center justify-between border-b border-ink/[0.07] px-5 py-4">

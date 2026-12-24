@@ -961,34 +961,37 @@ body {
    Form fields
    --------------------------------------------------------------------------- */
 
-.field {
-  width: 100%;
-  min-height: 48px;
-  border-radius: 14px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface-solid);
-  padding: 0 14px;
-  color: var(--ariwa-ink);
-  color-scheme: var(--input-scheme);
-  font-size: 13px;
-  outline: none;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
+/* In a layer, so utilities on the element (padding, radius, icon) win over it. */
+@layer components {
+  .field {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 14px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface-solid);
+    padding: 0 14px;
+    color: var(--ariwa-ink);
+    color-scheme: var(--input-scheme);
+    font-size: 13px;
+    outline: none;
+    transition:
+      border-color 0.2s ease,
+      box-shadow 0.2s ease;
+  }
 
-.field::placeholder {
-  color: var(--ariwa-ink-faint);
-}
+  .field::placeholder {
+    color: var(--ariwa-ink-faint);
+  }
 
-.field:focus {
-  border-color: rgba(108, 85, 224, 0.5);
-  box-shadow: 0 0 0 3px rgba(108, 85, 224, 0.1);
-}
+  .field:focus {
+    border-color: rgba(108, 85, 224, 0.5);
+    box-shadow: 0 0 0 3px rgba(108, 85, 224, 0.1);
+  }
 
-.dark .field:focus {
-  border-color: rgba(165, 144, 255, 0.6);
-  box-shadow: 0 0 0 3px rgba(165, 144, 255, 0.14);
+  .dark .field:focus {
+    border-color: rgba(165, 144, 255, 0.6);
+    box-shadow: 0 0 0 3px rgba(165, 144, 255, 0.14);
+  }
 }
 
 /* ---------------------------------------------------------------------------

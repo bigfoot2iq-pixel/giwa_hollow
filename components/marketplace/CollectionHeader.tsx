@@ -54,8 +54,20 @@ export function CollectionBanner({
   return (
     <div className={cn("relative overflow-hidden", className)}>
       {banner ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={banner} alt="" className={cn("absolute inset-0 size-full object-cover", imageClassName)} />
+        <>
+          {/* Shows through when the banner's host does not answer. */}
+          <div className="pastel-panel absolute inset-0" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            key={banner}
+            src={banner}
+            alt=""
+            onError={(event) => {
+              event.currentTarget.style.visibility = "hidden";
+            }}
+            className={cn("absolute inset-0 size-full object-cover", imageClassName)}
+          />
+        </>
       ) : picks.length ? (
         <div className="absolute inset-0 grid grid-cols-6 grid-rows-2 sm:grid-cols-12 sm:grid-rows-1">
           {picks.map((id, i) => (
