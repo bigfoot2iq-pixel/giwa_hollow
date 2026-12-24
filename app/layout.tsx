@@ -86,11 +86,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#FBF7EF" },
-    { media: "(prefers-color-scheme: dark)", color: "#0c0a11" },
-  ],
-  colorScheme: "light dark",
+  // Light is the default whatever the device prefers; ThemeProvider updates
+  // both when the visitor chose Dark or System.
+  themeColor: "#FBF7EF",
+  colorScheme: "light",
 };
 
 export default function RootLayout({

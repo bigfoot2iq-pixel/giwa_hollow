@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils/cn";
 import { NewTag } from "@/components/ui/new-tag";
 import { XAccountLink } from "./XAccountLink";
 import { TelegramIconLink } from "./TelegramLink";
-import { ThemeToggle } from "./ThemeToggle";
+import { ThemeMenu } from "./ThemeMenu";
 
 const NAV = [
   { label: "Home", href: "/home" },
@@ -121,7 +121,7 @@ export function SiteHeader() {
 
           <TelegramIconLink />
 
-          <ThemeToggle />
+          <ThemeMenu />
 
           <div className="hidden sm:block">
             <WalletButton />

@@ -15,11 +15,12 @@ export type Theme = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
 export const THEME_STORAGE_KEY = "ariwa-theme";
+const DEFAULT_THEME: Theme = "light";
 const DARK_COLOR = "#0c0a11";
 const LIGHT_COLOR = "#FBF7EF";
 
-/** Runs before paint in the document head so the first frame is already dark. */
-export const THEME_INIT_SCRIPT = `(function(){try{var k="${THEME_STORAGE_KEY}";var s=localStorage.getItem(k);var m=window.matchMedia("(prefers-color-scheme: dark)").matches;var d=s==="dark"||s===null||(s==="system"&&m);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
+/** Runs before paint in the document head so the first frame already has the chosen theme. Light unless chosen otherwise. */
+export const THEME_INIT_SCRIPT = `(function(){try{var k="${THEME_STORAGE_KEY}";var s=localStorage.getItem(k);var m=window.matchMedia("(prefers-color-scheme: dark)").matches;var d=s==="dark"||(s==="system"&&m);var r=document.documentElement;r.classList.toggle("dark",d);r.style.colorScheme=d?"dark":"light";}catch(e){}})();`;
 
 /** Viewport point the theme reveal should radiate from (the toggle's centre). */
 export type ThemeRevealOrigin = { x: number; y: number };
@@ -27,8 +28,8 @@ export type ThemeRevealOrigin = { x: number; y: number };
 type ThemeContextValue = {
   theme: Theme;
   resolvedTheme: ResolvedTheme;
-  setTheme: (theme: Theme) => void;
-  toggleTheme: (origin?: ThemeRevealOrigin) => void;
+  /** With an origin, the change is revealed from that point. */
+  setTheme: (theme: Theme, origin?: ThemeRevealOrigin) => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -43,9 +44,13 @@ const themeListeners = new Set<() => void>();
 let cachedTheme: Theme | null = null;
 
 function readStoredTheme(): Theme {
-  if (typeof window === "undefined") return "dark";
-  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return stored === "light" || stored === "dark" || stored === "system" ? stored : "dark";
+  if (typeof window === "undefined") return DEFAULT_THEME;
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark" || stored === "system" ? stored : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME; // Storage is blocked.
+  }
 }
 
 function getThemeSnapshot(): Theme {
@@ -54,7 +59,7 @@ function getThemeSnapshot(): Theme {
 }
 
 function getThemeServerSnapshot(): Theme {
-  return "dark";
+  return DEFAULT_THEME;
 }
 
 function subscribeTheme(callback: () => void): () => void {
@@ -133,15 +138,21 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-function commitTheme(next: ResolvedTheme, origin?: ThemeRevealOrigin): void {
+const resolveTheme = (theme: Theme): ResolvedTheme =>
+  theme === "system" ? (getSystemThemeSnapshot() ? "dark" : "light") : theme;
+
+function commitTheme(theme: Theme, origin?: ThemeRevealOrigin): void {
+  const next = resolveTheme(theme);
   if (
     !origin ||
+    // Light to System on a light device changes the preference, not the page.
+    next === resolveTheme(getThemeSnapshot()) ||
     typeof document === "undefined" ||
     typeof document.startViewTransition !== "function" ||
     prefersReducedMotion()
   ) {
     applyTheme(next);
-    persistTheme(next);
+    persistTheme(theme);
     return;
   }
 
@@ -177,7 +188,7 @@ function commitTheme(next: ResolvedTheme, origin?: ThemeRevealOrigin): void {
     // Flip the class synchronously so the incoming snapshot is already themed;
     // persisting afterwards lets React adopt the same value.
     applyTheme(next);
-    persistTheme(next);
+    persistTheme(theme);
   });
 
   // `finished` rejects when another reveal interrupts this one — clean up in
@@ -206,8 +217,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!appliedOnce.current) {
       appliedOnce.current = true;
-      const stored = getThemeSnapshot();
-      applyTheme(stored === "system" ? (getSystemThemeSnapshot() ? "dark" : "light") : stored);
+      applyTheme(resolveTheme(getThemeSnapshot()));
       return;
     }
     applyTheme(resolvedTheme);
@@ -216,7 +226,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // Keep tabs in sync when the preference changes elsewhere.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== THEME_STORAGE_KEY) return;
+      if (event.key !== null && event.key !== THEME_STORAGE_KEY) return; // null: storage cleared
       cachedTheme = null;
       emitTheme();
     };
@@ -224,18 +234,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const setTheme = useCallback((next: Theme) => persistTheme(next), []);
-
-  const toggleTheme = useCallback((origin?: ThemeRevealOrigin) => {
-    const current = getThemeSnapshot();
-    const active: ResolvedTheme =
-      current === "system" ? (getSystemThemeSnapshot() ? "dark" : "light") : current;
-    commitTheme(active === "dark" ? "light" : "dark", origin);
-  }, []);
+  const setTheme = useCallback((next: Theme, origin?: ThemeRevealOrigin) => commitTheme(next, origin), []);
 
   const value = useMemo(
-    () => ({ theme, resolvedTheme, setTheme, toggleTheme }),
-    [theme, resolvedTheme, setTheme, toggleTheme],
+    () => ({ theme, resolvedTheme, setTheme }),
+    [theme, resolvedTheme, setTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
