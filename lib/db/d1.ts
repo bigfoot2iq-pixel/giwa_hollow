@@ -57,7 +57,7 @@ export function toTimestamp(value: string | number | Date): string {
 
 export const isTimestampColumn = (column: string): boolean => /_(at|date|timestamp)$/.test(column);
 
-const BOOLEAN_COLUMNS = new Set(["enabled", "is_registered", "is_whitelisted", "id_waitlisted", "free_mint_reserved"]);
+const BOOLEAN_COLUMNS = new Set(["enabled", "is_registered", "is_whitelisted", "id_waitlisted", "free_mint_reserved", "published"]);
 const JSON_COLUMNS = new Set(["details"]);
 
 /** SQLite has neither booleans nor a JSON type; turn those columns back. */

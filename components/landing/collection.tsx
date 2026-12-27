@@ -56,7 +56,7 @@ export function CollectionSection() {
         <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-ink-mute">
           ERC-721 · 2,222 pieces · GIWA Sepolia
         </p>
-        <Link href="/launchpad" className="btn-ink h-11 px-5 text-[11px]">
+        <Link href="/launchpad/ariwa" className="btn-ink h-11 px-5 text-[11px]">
           Explore the Collection
           <ArrowRight className="size-3.5" />
         </Link>

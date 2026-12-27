@@ -124,7 +124,7 @@ export function NftEmpty() {
           </p>
         </div>
         <Link
-          href="/launchpad"
+          href="/launchpad/ariwa"
           className="btn-ink h-11 shrink-0 px-5 text-[11px] sm:ml-auto"
         >
           Mint a resident
@@ -221,7 +221,7 @@ export function AriwaNfts({ address }: { address: string }) {
             <span className="iris-dot" aria-hidden="true" />
             {ownedLabel} owned
           </span>
-          <Link href="/launchpad" className="btn-soft h-10 px-4 text-[11px]">
+          <Link href="/launchpad/ariwa" className="btn-soft h-10 px-4 text-[11px]">
             Mint
             <ArrowRight className="size-3.5" />
           </Link>

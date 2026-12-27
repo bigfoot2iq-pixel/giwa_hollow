@@ -84,7 +84,9 @@ in the repo for a future deliberate re-enable. See
 | `/marketplace/[slug]/[tokenId]` | Item: buy, cart, offers, list/edit/cancel, transfer, history |
 | `/profile` | Balances plus marketplace: collected (bulk list), listings, offers made/received, activity, proceeds. `?address=` opens another collector |
 | `/marketplace/request` | Creators request a listing for an existing ERC-721 (admin approves) |
-| `/launchpad` | Mint the launchpad NFT collection (holder-gated, one NFT per user) |
+| `/launchpad` | Every launchpad collection |
+| `/launchpad/ariwa` | Mint ARIWA's own collection (holder-gated, one NFT per user) |
+| `/launchpad/<slug>` | Mint page of a collection added from `/admin` |
 | `/create` | Community form to request a collection launch |
 | `/raffles` | Platform raffles created by the admin (maintenance until toggled) |
 | `/leaderboard` | Community and token-holder rankings |
@@ -221,7 +223,7 @@ copied its tables over, and `supabase/migrations/` is the old schema, kept for r
 
 ## Contracts
 
-`contracts/` - `AriwaMarketplace.sol` (NFT marketplace), `AriwaToken.sol` (claim ERC-20, 12h cooldown), `AriwaSwapPool.sol` (constant-product ARIWA/ETH AMM), `AriwaRaffles.sol`, `AriwaNFT.sol` (ERC721A launchpad collection), `TheAriwaGame.sol`, `StakingRewards.sol`.
+`contracts/` - `AriwaMarketplace.sol` (NFT marketplace), `AriwaToken.sol` (claim ERC-20, 12h cooldown), `AriwaSwapPool.sol` (constant-product ARIWA/ETH AMM), `AriwaRaffles.sol`, `AriwaNFT.sol` (ARIWA's own ERC721A drop), `LaunchpadCollection.sol` (one per launchpad collection, deployed from `/admin`), `TheAriwaGame.sol`, `StakingRewards.sol`.
 
 ```bash
 npx hardhat compile
@@ -249,6 +251,7 @@ npx hardhat run scripts/deploy-marketplace.ts   --network giwaSepolia
 - **Faucet is link-only** — no server drip wallet; points at official GIWA/Nodit faucets.
 - **Swap pool** — `/trade` reads live reserves and price samples from `AriwaSwapPool`, a constant-product (x × y = k) AMM. The deploy script seeds liquidity at an opening price (default 10,000 ARIWA per ETH) and sets a 0.30% swap fee; override with the `SWAP_POOL_*` vars. The owner can change the fee (capped at 5%), pause trading, or withdraw reserves. Top up with `addLiquidity(tokenAmount)` (approve ARIWA first) or a plain ETH transfer.
 - **Launchpad holder gate** - the Launchpad tab of `/admin` configures a minimum native balance on Ethereum, Base, Ink and/or BNB Chain. Each chain keeps its fixed native currency (ETH on Ethereum/Base/Ink, BNB on BNB Chain); only the minimum is editable. Defaults are `0.001 ETH` on Ethereum/Base/Ink and `0.003 BNB` on BNB Chain. The check runs server-side against public RPCs (override with `ETHEREUM_RPC_URL`, `BNB_RPC_URL`, `BASE_RPC_URL`, `INK_RPC_URL`). The holder rule is a UI/API gate; the NFT contract enforces the public phase, price, immutable 2,222 supply, per-wallet cap and the one-mint-per-user permit on-chain.
+- **Launchpad collections** - the Launchpad tab of `/admin` creates a collection: name, description, links, cover art, IPFS metadata folder, supply, and up to three phases (OG, waitlist, public). "Deploy and publish" uploads the wallet lists, deploys `LaunchpadCollection.sol` from the connected wallet (which becomes the owner) and opens `/launchpad/<slug>`. Phases run back to back on the chain's clock, so no transaction is needed when one ends. OG and waitlist are Merkle allowlists; the proofs live in D1 (`launchpad_allowlist`) under the root the contract stores. After changing the contract, run `npx hardhat compile && node scripts/gen-abis.mjs` to refresh the ABI and the bytecode the dashboard deploys.
 - **AriwaNFT** — the launchpad collection mirrors the Elyziuma contract: ERC721A, `MAX_SUPPLY = 2222`, `maxPerWallet` starts at 1, `publicMintOpen` is an owner switch, and mint proceeds sit in the contract until the owner withdraws. Public mints also carry an EIP-712 permit: `/api/launchpad/mint-permit` signs the visitor's salted IP hash (bound to their wallet), and the contract records the hash in `usedIpHashes`, so a second mint from the same user is rejected even from another wallet. The owner opens/closes the phase, changes the price and cap, mints to any wallet and sweeps the balance from the Launchpad tab of `/admin`.
 - **Raffles maintenance** — `/raffles` defaults to a maintenance screen. Toggle it live from Admin → Raffles.
 - Token ticker is **ARIWA**. Some internal names (`litvm_raffle_*` DB tables, `NEXT_PUBLIC_HOLLOW_TOKEN_ADDRESS`) kept from the source app to avoid churn.

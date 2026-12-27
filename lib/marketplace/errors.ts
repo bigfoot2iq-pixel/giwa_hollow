@@ -5,7 +5,7 @@ import {
   isUserRejection,
 } from "@/lib/utils/wallet-errors";
 
-/** Plain-language messages for AriwaMarketplace's custom errors. */
+/** Plain-language messages for AriwaMarketplace's and LaunchpadCollection's custom errors. */
 const MARKET_ERRORS: Record<string, string> = {
   CollectionDisabled: "Trading on this collection is paused right now.",
   UnknownCollection: "This collection is not on the marketplace.",
@@ -31,9 +31,15 @@ const MARKET_ERRORS: Record<string, string> = {
   NotERC721: "That contract is not an ERC-721 collection.",
   InvalidRoyalty: "Creator earnings must be at most 10% and need a receiver.",
   InvalidFee: "The platform fee can be at most 10%.",
-  OwnableUnauthorizedAccount: "Only the marketplace admin can do that.",
+  OwnableUnauthorizedAccount: "Only the owner of this contract can do that.",
   ERC20InsufficientAllowance: "Approve the token amount first.",
   ERC20InsufficientBalance: "Your balance is too low.",
+  MintClosed: "Minting is not open right now.",
+  PhaseChanged: "The mint is moving to another phase. Check the price and try again.",
+  NotAllowlisted: "This wallet is not on the list for this phase.",
+  ExceedsWalletCap: "That is more than this wallet can mint in this phase.",
+  ExceedsSupply: "There are not that many NFTs left.",
+  InvalidPhases: "The contract rejected this phase schedule.",
 };
 
 export function marketErrorMessage(error: unknown): string {

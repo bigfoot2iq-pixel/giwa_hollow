@@ -40,7 +40,7 @@ const ROOMS: Room[] = [
     art: 777,
   },
   {
-    href: "/launchpad",
+    href: "/launchpad/ariwa",
     eyebrow: "The nursery",
     title: "Mint a resident",
     body: "Take home one of the 2,222. Every character is a one-off mix of skin, eye, mouth and hat.",

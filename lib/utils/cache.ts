@@ -60,6 +60,8 @@ export const CACHE = {
    * image cache busts on its own.
    */
   launchpadMetadata: cacheControl({ browser: 60, cdn: 60, swr: 300 }),
+  /** Launchpad collection details, which only change when an admin edits them. */
+  launchpadCollections: cacheControl({ browser: 15, cdn: 30, swr: 60 }),
   /** Launchpad artwork: versioned and immutable. */
   launchpadImage: cacheControl({ browser: 31_536_000, cdn: 31_536_000 }),
   /**

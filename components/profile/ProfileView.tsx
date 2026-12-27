@@ -481,7 +481,7 @@ function ConnectPanel() {
               )}
             </ConnectButton.Custom>
 
-            <Link href="/launchpad" className="btn-soft h-12 px-5 text-[12px]">
+            <Link href="/launchpad/ariwa" className="btn-soft h-12 px-5 text-[12px]">
               Explore the collection
               <ArrowRight className="size-3.5" />
             </Link>

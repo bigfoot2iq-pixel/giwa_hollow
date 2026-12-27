@@ -107,7 +107,9 @@ npm run dev
 |---|---|
 | `/faucet` | Links to official GIWA + Nodit faucets, "add network" button, chain params |
 | `/trade` | Buy/sell ARIWA against the live AMM pool |
-| `/launchpad` | Mint the launchpad NFT collection (holder-gated) |
+| `/launchpad` | Every launchpad collection |
+| `/launchpad/ariwa` | Mint ARIWA's own collection (holder-gated) |
+| `/launchpad/<slug>` | Mint page of a collection added from `/admin` |
 | `/create` | Community form to request a collection launch |
 | `/raffles` | **Platform** raffles created by the admin (maintenance until toggled) |
 | `/admin` | Admin-only: launchpad, raffles, NFT collection controls and launch requests |

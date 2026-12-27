@@ -27,7 +27,7 @@ export function CollectionShelf() {
             off. The rest is personality.
           </p>
           <Link
-            href="/launchpad"
+            href="/launchpad/ariwa"
             className="mt-4 inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-soft transition hover:text-iris"
           >
             Mint the collection <ArrowUpRight className="size-3" />
@@ -41,7 +41,7 @@ export function CollectionShelf() {
           return (
             <Link
               key={piece.id}
-              href="/launchpad"
+              href="/launchpad/ariwa"
               className="group animate-rise"
               style={{ animationDelay: `${index * 55}ms` }}
             >
