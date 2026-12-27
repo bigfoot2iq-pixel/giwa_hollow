@@ -8,6 +8,8 @@ import {
   resolveMediaUrl,
   safeLink,
   serializeCollectionMetadata,
+  verificationFields,
+  verificationTier,
   slugify,
 } from "./metadata.ts";
 import {
@@ -85,6 +87,22 @@ test("serialize drops empty fields and round-trips", () => {
   const raw = serializeCollectionMetadata({ name: "X", slug: "x", description: "", featured: false, verified: false, supply: 10 });
   assert.deepEqual(JSON.parse(raw), { name: "X", slug: "x", supply: 10 });
   assert.equal(parseCollectionMetadata(raw, ADDRESS).supply, 10);
+});
+
+test("verification tiers round-trip, and gold needs verified", () => {
+  const base = { name: "X", slug: "x" };
+  const stored = (tier: "none" | "standard" | "gold") =>
+    serializeCollectionMetadata({ ...base, verified: true, verifiedTier: "gold", ...verificationFields(tier) });
+  // Standard keeps the shape collections were verified with before gold existed.
+  assert.deepEqual(JSON.parse(stored("none")), base);
+  assert.deepEqual(JSON.parse(stored("standard")), { ...base, verified: true });
+  assert.deepEqual(JSON.parse(stored("gold")), { ...base, verified: true, verifiedTier: "gold" });
+  for (const tier of ["none", "standard", "gold"] as const) {
+    assert.equal(verificationTier(parseCollectionMetadata(stored(tier), ADDRESS)), tier);
+  }
+  const parse = (extra: object) => verificationTier(parseCollectionMetadata(JSON.stringify({ ...base, ...extra }), ADDRESS));
+  assert.equal(parse({ verifiedTier: "gold" }), "none");
+  assert.equal(parse({ verified: true, verifiedTier: "platinum" }), "standard");
 });
 
 test("token JSON: attributes, data URIs, image fallbacks", () => {

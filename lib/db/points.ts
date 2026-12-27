@@ -162,6 +162,38 @@ export async function pointsLeaderboard(
   }));
 }
 
+const EXPORT_PAGE = 5000;
+
+/**
+ * Every wallet with its total points, in leaderboard order. Pages by wallet
+ * rather than by rank: ranks move while awards land, and an offset would then
+ * skip or repeat wallets.
+ */
+export async function pointsExport(
+  d1: D1Database,
+  pageSize = EXPORT_PAGE,
+): Promise<{ rank: number; wallet: string; points: number }[]> {
+  const wallets: { wallet: string; points: number; first: string }[] = [];
+  let after = "";
+  for (;;) {
+    const { results } = await d1
+      .prepare(
+        "SELECT wallet, points, first_awarded_at FROM marketplace_point_wallets WHERE wallet > ? ORDER BY wallet LIMIT ?",
+      )
+      .bind(after, pageSize)
+      .all();
+    for (const row of results) {
+      wallets.push({ wallet: String(row.wallet), points: Number(row.points), first: String(row.first_awarded_at) });
+    }
+    if (results.length < pageSize) break;
+    after = wallets[wallets.length - 1].wallet;
+  }
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  // Same order as LEADERBOARD_SQL.
+  wallets.sort((a, b) => b.points - a.points || order(a.first, b.first) || order(a.wallet, b.wallet));
+  return wallets.map(({ wallet, points }, index) => ({ rank: index + 1, wallet, points }));
+}
+
 /** Everything in the public points.json except its version and time. */
 export async function pointsSnapshot(d1: D1Database): Promise<Omit<PointsSnapshot, "v" | "generatedAt">> {
   const [scopes, rules, leaders, total] = await d1.batch([

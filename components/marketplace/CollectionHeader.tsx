@@ -164,7 +164,7 @@ export function CollectionHeader({
                 <h1 className="truncate font-header text-[clamp(1.6rem,4vw,2.6rem)] font-extrabold leading-none tracking-[-0.04em] drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)]">
                   {meta.name}
                 </h1>
-                {meta.verified && <VerifiedBadge className="size-5 fill-white text-iris sm:size-6" />}
+                <VerifiedBadge meta={meta} className="size-5 fill-white text-iris sm:size-6" />
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] tracking-[0.06em] text-white/80">
                 <span className="inline-flex items-center gap-1">

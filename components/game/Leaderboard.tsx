@@ -1,8 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Coins } from 'lucide-react';
+import { useAccount } from 'wagmi';
+import { useAdminStatus } from '@/lib/hooks/useAdmin';
 import { useTokenHolders } from '@/lib/hooks/useTokenHolders';
 import { usePointsLeaderboard } from '@/lib/marketplace/hooks/points';
 import { formatPoints } from '@/lib/marketplace/points';
@@ -10,6 +12,7 @@ import { contracts } from '@/lib/contracts/config';
 import { formatCompactNumber } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
 import { TokenMark } from '@/components/trade/token-marks';
+import { PointsExportButton } from '@/components/admin/PointsExportButton';
 
 type LeaderboardTab = 'points' | 'token';
 
@@ -86,10 +89,12 @@ function RefreshRow({
   isRefreshing,
   isLoading,
   onRefresh,
+  actions,
 }: {
   isRefreshing: boolean;
   isLoading: boolean;
   onRefresh: () => void;
+  actions?: ReactNode;
 }) {
   return (
     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -97,14 +102,17 @@ function RefreshRow({
         <span className="inline-block w-2 h-2 bg-green-500 rounded-full mr-2 animate-pulse"></span>
         Live rankings • Updates every 30s
       </p>
-      <button
-        type="button"
-        onClick={onRefresh}
-        disabled={isRefreshing || isLoading}
-        className="px-4 py-2 bg-ink/[0.04] hover:bg-ink/[0.07] text-foreground font-bold rounded uppercase tracking-widest text-xs transition-all border border-ink/15 disabled:opacity-50"
-      >
-        {isRefreshing ? 'Refreshing...' : 'Refresh'}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        {actions}
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={isRefreshing || isLoading}
+          className="px-4 py-2 bg-ink/[0.04] hover:bg-ink/[0.07] text-foreground font-bold rounded uppercase tracking-widest text-xs transition-all border border-ink/15 disabled:opacity-50"
+        >
+          {isRefreshing ? 'Refreshing...' : 'Refresh'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -167,6 +175,8 @@ function LoadMoreButton({
 
 function PointsLeaderboard() {
   const router = useRouter();
+  const { address } = useAccount();
+  const { isAdmin } = useAdminStatus(address);
   const [copiedWallet, setCopiedWallet] = useState<string | null>(null);
   const {
     entries,
@@ -189,7 +199,16 @@ function PointsLeaderboard() {
 
   return (
     <div className="space-y-4 lg:space-y-6">
-      <RefreshRow isRefreshing={isRefreshing} isLoading={isLoading} onRefresh={refresh} />
+      <RefreshRow
+        isRefreshing={isRefreshing}
+        isLoading={isLoading}
+        onRefresh={refresh}
+        actions={
+          isAdmin && (
+            <PointsExportButton className="inline-flex items-center gap-2 px-4 py-2 bg-ink/[0.04] hover:bg-ink/[0.07] text-foreground font-bold rounded uppercase tracking-widest text-xs transition-all border border-ink/15 disabled:opacity-50" />
+          )
+        }
+      />
 
       {/* Leaderboard Table */}
       <div className="ui-container rounded overflow-hidden">

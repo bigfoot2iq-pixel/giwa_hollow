@@ -21,6 +21,7 @@ export const POINT_EVENTS_TABLE = "marketplace_point_events";
 export const POINT_BALANCES_VIEW = "marketplace_point_balances";
 export const POINT_SYNC_TABLE = "marketplace_point_sync";
 export const POINT_LEADERBOARD_RPC = "marketplace_points_leaderboard";
+export const POINT_EXPORT_RPC = "marketplace_points_export";
 
 export const POINT_SCOPES = ["ariwa", "other"] as const;
 export type PointScope = (typeof POINT_SCOPES)[number];

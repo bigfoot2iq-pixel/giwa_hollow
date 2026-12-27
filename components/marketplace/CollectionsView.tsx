@@ -688,7 +688,7 @@ function RankingRow({
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 font-header text-[14px] font-extrabold tracking-[-0.02em] text-ink transition group-hover:text-iris-deep">
                 <span className="max-w-[200px] truncate">{collection.meta.name}</span>
-                {collection.meta.verified && <VerifiedBadge />}
+                <VerifiedBadge meta={collection.meta} />
               </span>
               <span className="block font-mono text-[10px] tracking-[0.04em] text-ink-mute">
                 {row.supply !== undefined ? `${formatCount(row.supply)} items` : row.statsLoading ? "…" : "—"}
@@ -940,7 +940,7 @@ function CollectionCard({
           />
           <p className="mt-2 flex items-center gap-1.5 font-header text-[16px] font-extrabold tracking-[-0.03em] text-ink">
             <span className="truncate">{collection.meta.name}</span>
-            {collection.meta.verified && <VerifiedBadge />}
+            <VerifiedBadge meta={collection.meta} />
           </p>
           <p className="font-mono text-[10px] tracking-[0.04em] text-ink-mute">
             {formatCount(row.supply)} items · {formatCount(row.owners)} owners

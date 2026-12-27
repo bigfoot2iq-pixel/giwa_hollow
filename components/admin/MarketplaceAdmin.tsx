@@ -30,7 +30,13 @@ import {
   RESERVED_SLUGS,
 } from "@/lib/marketplace/config";
 import { formatBps, sameAddress, shortAddress, timeAgo } from "@/lib/marketplace/format";
-import { normalizeSlug, serializeCollectionMetadata, slugify } from "@/lib/marketplace/metadata";
+import {
+  normalizeSlug,
+  serializeCollectionMetadata,
+  slugify,
+  verificationFields,
+  verificationTier,
+} from "@/lib/marketplace/metadata";
 import {
   currencyOf,
   useCurrencies,
@@ -39,8 +45,8 @@ import {
 } from "@/lib/marketplace/hooks/collections";
 import { marketStep, txUrl, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import type { MarketplaceRequestRow, RequestStatus } from "@/lib/marketplace/requests";
-import type { CollectionMetadata, MarketCollection } from "@/lib/marketplace/types";
-import { CollectionAvatar, FieldLabel, FormError, Modal, StepList } from "@/components/marketplace/ui";
+import type { CollectionMetadata, MarketCollection, VerificationTier } from "@/lib/marketplace/types";
+import { CollectionAvatar, FieldLabel, FormError, Modal, StepList, VerifiedBadge } from "@/components/marketplace/ui";
 import { FeedbackCard } from "@/components/admin/MarketplaceFeedback";
 import { MarketplacePointsAdmin } from "@/components/admin/MarketplacePointsAdmin";
 
@@ -226,13 +232,13 @@ function CollectionsCard({ isOwner }: { isOwner: boolean }) {
         <p className="px-6 py-10 text-center text-[12px] text-ink-mute">No collections launched yet.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-[12px]">
+          <table className="w-full min-w-[900px] text-left text-[12px]">
             <thead>
               <tr className="border-b border-ink/[0.06] font-mono text-[9px] uppercase tracking-[0.16em] text-ink-mute">
                 <th className="px-6 py-3 font-medium">Collection</th>
                 <th className="px-3 py-3 font-medium">Contract</th>
                 <th className="px-3 py-3 font-medium">Creator earnings</th>
-                <th className="px-3 py-3 font-medium">Verified</th>
+                <th className="px-3 py-3 font-medium">Verification</th>
                 <th className="px-3 py-3 font-medium">Status</th>
                 <th className="px-6 py-3" />
               </tr>
@@ -255,7 +261,7 @@ function CollectionsCard({ isOwner }: { isOwner: boolean }) {
                     {c.royaltyBps > 0 && <span className="ml-1 font-mono text-[10px] text-ink-mute">→ {shortAddress(c.royaltyReceiver)}</span>}
                   </td>
                   <td className="px-3 py-3">
-                    <VerifiedSwitch collection={c} isOwner={isOwner} />
+                    <VerificationControl collection={c} isOwner={isOwner} />
                   </td>
                   <td className="px-3 py-3">
                     <span className={cn("rounded-full px-2.5 py-1 text-[10.5px] font-semibold", c.enabled ? "bg-success/12 text-success-ink" : "bg-warning/12 text-warning-ink")}>
@@ -293,68 +299,105 @@ function CollectionsCard({ isOwner }: { isOwner: boolean }) {
   );
 }
 
+const VERIFICATION_OPTIONS: { tier: VerificationTier; label: string; hint: string }[] = [
+  { tier: "none", label: "None", hint: "No badge" },
+  { tier: "standard", label: "Verified", hint: "Standard verified badge" },
+  { tier: "gold", label: "Gold", hint: "Gold badge, for official and flagship collections" },
+];
+
+function VerificationPicker({
+  value,
+  onChange,
+  label,
+  disabled,
+  busyTier,
+}: {
+  value: VerificationTier;
+  onChange: (tier: VerificationTier) => void;
+  label: string;
+  disabled?: boolean;
+  /** Tier being written on-chain right now. */
+  busyTier?: VerificationTier | null;
+}) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex gap-0.5 rounded-full border border-ink/[0.08] bg-ink/[0.04] p-0.5">
+      {VERIFICATION_OPTIONS.map((option) => {
+        const active = option.tier === value;
+        return (
+          <button
+            key={option.tier}
+            type="button"
+            aria-pressed={active}
+            title={option.hint}
+            disabled={disabled}
+            onClick={() => !active && onChange(option.tier)}
+            className={cn(
+              "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[10.5px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60",
+              active ? "bg-paper text-ink shadow-sm ring-1 ring-ink/[0.08]" : "text-ink-mute hover:text-ink",
+            )}
+          >
+            {busyTier === option.tier ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <span aria-hidden="true" className="contents">
+                <VerifiedBadge meta={verificationFields(option.tier)} className="size-3.5" />
+              </span>
+            )}
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * One-click verification for a collection. The badge is stored in the
  * collection's on-chain metadata alongside `featured`, so the owner wallet is
  * the only one who can grant or remove it.
  */
-function VerifiedSwitch({ collection, isOwner }: { collection: MarketCollection; isOwner: boolean }) {
+function VerificationControl({ collection, isOwner }: { collection: MarketCollection; isOwner: boolean }) {
   const flow = useTxFlow();
+  const [saving, setSaving] = useState<VerificationTier | null>(null);
   // Optimistic value shown until the refreshed collection metadata arrives. It
   // is keyed by the prop value it was based on, so a real refresh always wins.
-  const [pending, setPending] = useState<{ prop: boolean; next: boolean } | null>(null);
-  const verified = Boolean(collection.meta.verified);
-  const on = pending && pending.prop === verified ? pending.next : verified;
+  const [pending, setPending] = useState<{ prop: VerificationTier; next: VerificationTier } | null>(null);
+  const current = verificationTier(collection.meta);
+  const shown = pending && pending.prop === current ? pending.next : current;
 
-  const toggle = () => {
+  const change = async (next: VerificationTier) => {
     if (flow.running) return;
-    const next = !on;
-    const metadata = serializeCollectionMetadata({ ...collection.meta, verified: next || undefined });
-    void flow
-      .run(
-        [
-          marketStep("verified", next ? "Verify collection" : "Remove verification", "updateCollection", [
-            collection.address,
-            collection.enabled,
-            collection.royaltyBps,
-            collection.royaltyReceiver,
-            metadata,
-          ]),
-        ],
-        {
-          success: next
-            ? `${collection.meta.name} is verified; the badge is live.`
-            : `${collection.meta.name} is no longer verified.`,
-        },
-      )
-      .then((ok) => {
-        if (ok) setPending({ prop: verified, next });
-      });
+    const { name } = collection.meta;
+    setSaving(next);
+    const ok = await flow.run(
+      [
+        marketStep("verified", next === "none" ? "Remove verification" : "Update verification", "updateCollection", [
+          collection.address,
+          collection.enabled,
+          collection.royaltyBps,
+          collection.royaltyReceiver,
+          serializeCollectionMetadata({ ...collection.meta, ...verificationFields(next) }),
+        ]),
+      ],
+      {
+        success:
+          next === "none"
+            ? `${name} is no longer verified.`
+            : `${name} now has the ${next === "gold" ? "gold" : "verified"} badge.`,
+      },
+    );
+    setSaving(null);
+    if (ok) setPending({ prop: current, next });
   };
 
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={`${on ? "Remove verification from" : "Verify"} ${collection.meta.name}`}
-      title={
-        on
-          ? "Verified: the badge shows on the marketplace. Click to remove it."
-          : "Grant the verified badge on every marketplace page."
-      }
+    <VerificationPicker
+      label={`Verification for ${collection.meta.name}`}
+      value={shown}
+      onChange={(next) => void change(next)}
       disabled={!isOwner || flow.running}
-      onClick={toggle}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50",
-        on
-          ? "bg-success/12 text-success-ink hover:bg-success/20"
-          : "bg-ink/[0.05] text-ink-mute hover:bg-ink/10 hover:text-ink",
-      )}
-    >
-      {flow.running ? <Loader2 className="size-3.5 animate-spin" /> : <BadgeCheck className="size-3.5" />}
-      {on ? "Verified" : "Verify"}
-    </button>
+      busyTier={saving}
+    />
   );
 }
 
@@ -388,7 +431,7 @@ export function CollectionEditor({
   const [startTokenId, setStartTokenId] = useState(meta.startTokenId !== undefined ? String(meta.startTokenId) : "");
   const [supply, setSupply] = useState(meta.supply !== undefined ? String(meta.supply) : "");
   const [featured, setFeatured] = useState(Boolean(meta.featured));
-  const [verified, setVerified] = useState(Boolean(meta.verified));
+  const [verification, setVerification] = useState<VerificationTier>(verificationTier(meta));
   const [royalty, setRoyalty] = useState(String((initial?.royaltyBps ?? 0) / 100));
   const [royaltyReceiver, setRoyaltyReceiver] = useState(
     initial?.royaltyReceiver && initial.royaltyReceiver !== zeroAddress ? initial.royaltyReceiver : "",
@@ -436,7 +479,7 @@ export function CollectionEditor({
         startTokenId: startTokenId ? Number(startTokenId) : undefined,
         supply: supply ? Number(supply) : undefined,
         featured: featured || undefined,
-        verified: verified || undefined,
+        ...verificationFields(verification),
       });
 
   const receiver = royaltyBps > 0 ? (royaltyReceiver as Address) : zeroAddress;
@@ -553,14 +596,14 @@ export function CollectionEditor({
               <input type="checkbox" checked={featured} onChange={(e) => setFeatured(e.target.checked)} className="size-4 accent-[var(--ariwa-iris)]" />
               Feature on the marketplace home
             </label>
-            <label className="flex items-center gap-2 text-[12px] font-semibold text-ink">
-              <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} className="size-4 accent-[var(--ariwa-iris)]" />
-              Verified collection
-            </label>
           </div>
-          <p className="text-[10.5px] leading-5 text-ink-mute">
-            Verification is an admin-only badge. It shows next to the collection name across the marketplace; only collections you have verified get it.
-          </p>
+          <div>
+            <FieldLabel>Verification</FieldLabel>
+            <VerificationPicker label="Verification" value={verification} onChange={setVerification} disabled={flow.running} />
+            <p className="mt-2 text-[10.5px] leading-5 text-ink-mute">
+              Only you can grant a badge. It shows next to the collection name across the marketplace; keep gold for official and flagship collections.
+            </p>
+          </div>
           {(flow.running || flow.error) && <StepList steps={steps} statuses={flow.statuses} />}
           <FormError message={flow.error} />
         </div>

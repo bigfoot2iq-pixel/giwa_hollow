@@ -6,7 +6,7 @@
  */
 import type { PointsIngestEvent } from "../marketplace/snapshot.ts";
 import { fromRow, toTimestamp, type D1Database } from "./d1.ts";
-import { ingestPoints, pointsLeaderboard, pointsSnapshot } from "./points.ts";
+import { ingestPoints, pointsExport, pointsLeaderboard, pointsSnapshot } from "./points.ts";
 
 type Row = Record<string, unknown>;
 
@@ -290,6 +290,10 @@ export const OPERATIONS = {
 
   async marketplace_points_leaderboard(d1: D1Database, args: { limit_count?: number; offset_count?: number }) {
     return pointsLeaderboard(d1, args.limit_count ?? 10, args.offset_count ?? 0);
+  },
+
+  async marketplace_points_export(d1: D1Database) {
+    return pointsExport(d1);
   },
 
   async marketplace_points_snapshot(d1: D1Database) {

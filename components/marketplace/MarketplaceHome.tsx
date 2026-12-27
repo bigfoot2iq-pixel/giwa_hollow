@@ -202,7 +202,7 @@ function FeaturedCard({ collection }: { collection: MarketCollection }) {
           <div>
             <p className="flex items-center gap-2 font-header text-3xl font-extrabold tracking-[-0.04em] text-white">
               {collection.meta.name}
-              {collection.meta.verified && <VerifiedBadge className="size-5 fill-white text-iris" />}
+              <VerifiedBadge meta={collection.meta} className="size-5 fill-white text-iris" />
             </p>
             <p className="font-mono text-[10px] tracking-[0.06em] text-white/75">
               {formatCount(stats.data?.supply ?? manifest.data?.count)} items · {formatCount(stats.data?.owners)} owners
@@ -441,7 +441,7 @@ function CollectionRow({
           <CollectionAvatar src={collection.meta.image} name={collection.meta.name} className="size-11 rounded-xl" />
           <span className="flex items-center gap-1.5 font-header text-[14px] font-extrabold tracking-[-0.02em] text-ink hover:text-iris-deep">
             {collection.meta.name}
-            {collection.meta.verified && <VerifiedBadge />}
+            <VerifiedBadge meta={collection.meta} />
           </span>
         </Link>
       </td>

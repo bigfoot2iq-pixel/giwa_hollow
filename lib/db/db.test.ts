@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDbClient } from "./client.ts";
 import { toTimestamp } from "./d1.ts";
-import { ingestPoints, pointsSnapshot } from "./points.ts";
+import { ingestPoints, pointsExport, pointsLeaderboard, pointsSnapshot } from "./points.ts";
 import { testDatabase } from "./testing.ts";
 
 const wallet = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
@@ -210,6 +210,19 @@ test("points: once per interval, idempotent, malformed events skipped", async ()
   // Dropping old ledger rows keeps the points.
   sqlite.exec("DELETE FROM marketplace_point_events");
   assert.equal((await pointsSnapshot(d1)).leaderboard[0].points, 500);
+});
+
+test("points export lists every wallet once, in leaderboard order", async () => {
+  const { d1, sqlite } = testDatabase();
+  assert.deepEqual(await pointsExport(d1), []);
+  const insert = sqlite.prepare("INSERT INTO marketplace_point_wallets (wallet, points, events, first_awarded_at) VALUES (?, ?, 1, ?)");
+  // Ties on points, and on points and time, so every sort key matters.
+  for (let n = 1; n <= 10; n++) insert.all(wallet(n), (n % 3) * 100, `2026-01-0${(n % 2) + 1}`);
+
+  const expected = (await pointsLeaderboard(d1, 50, 0)).map(({ rank, wallet, points }) => ({ rank, wallet, points }));
+  assert.equal(expected.length, 10);
+  // Page sizes that divide the row count evenly and unevenly.
+  for (const size of [3, 5, 5000]) assert.deepEqual(await pointsExport(d1, size), expected);
 });
 
 test("points: two writers at once cannot award one interval twice", async () => {

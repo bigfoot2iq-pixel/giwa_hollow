@@ -1,5 +1,8 @@
 import type { Address, Hex } from "viem";
 
+/** Badge the admin grants a collection. Gold is the higher of the two tiers. */
+export type VerificationTier = "none" | "standard" | "gold";
+
 /** Website metadata stored on-chain with each launched collection. */
 export interface CollectionMetadata {
   name: string;
@@ -24,6 +27,8 @@ export interface CollectionMetadata {
   featured?: boolean;
   /** Admin-granted badge shown next to the collection's name. */
   verified?: boolean;
+  /** Upgrades `verified` to the gold badge. Meaningless without `verified`. */
+  verifiedTier?: "gold";
 }
 
 export interface MarketCollection {

@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { PointsExportButton } from "@/components/admin/PointsExportButton";
 import { cn } from "@/lib/utils/cn";
 import { adminAuthHeaders, useAdminAuth } from "@/lib/hooks/useAdminAuth";
 import { shortAddress, timeAgo } from "@/lib/marketplace/format";
@@ -311,15 +312,18 @@ export function MarketplacePointsAdmin() {
               : "never"}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void syncNow()}
-          disabled={syncing || loading || Boolean(setupRequired)}
-          className="btn-soft h-10! px-4! text-[11px]!"
-        >
-          {syncing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-          Sync activity now
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <PointsExportButton disabled={Boolean(setupRequired)} className="btn-ghost h-10! px-4! text-[11px]!" />
+          <button
+            type="button"
+            onClick={() => void syncNow()}
+            disabled={syncing || loading || Boolean(setupRequired)}
+            className="btn-soft h-10! px-4! text-[11px]!"
+          >
+            {syncing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+            Sync activity now
+          </button>
+        </div>
       </div>
 
       {setupRequired && (

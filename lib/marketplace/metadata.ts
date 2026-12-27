@@ -11,7 +11,7 @@
  *
  * Pure (no `@/` imports) so the node test runner can load it directly.
  */
-import type { CollectionMetadata, TokenTrait } from "./types.ts";
+import type { CollectionMetadata, TokenTrait, VerificationTier } from "./types.ts";
 
 const DEFAULT_IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 
@@ -135,8 +135,25 @@ export function parseCollectionMetadata(raw: string, address: string): Collectio
     startTokenId: positiveInt(json.startTokenId),
     supply: positiveInt(json.supply),
     featured: json.featured === true,
-    verified: json.verified === true,
+    ...verificationFields(
+      json.verified !== true ? "none" : json.verifiedTier === "gold" ? "gold" : "standard",
+    ),
   };
+}
+
+/** The badge a collection carries. */
+export function verificationTier(
+  meta: Pick<CollectionMetadata, "verified" | "verifiedTier">,
+): VerificationTier {
+  if (!meta.verified) return "none";
+  return meta.verifiedTier === "gold" ? "gold" : "standard";
+}
+
+/** Metadata fields for a badge; spread over existing metadata to replace it. */
+export function verificationFields(
+  tier: VerificationTier,
+): Pick<CollectionMetadata, "verified" | "verifiedTier"> {
+  return { verified: tier !== "none", verifiedTier: tier === "gold" ? "gold" : undefined };
 }
 
 /** Serialize collection metadata for an admin write, dropping empty fields. */

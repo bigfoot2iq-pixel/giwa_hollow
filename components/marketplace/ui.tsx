@@ -20,7 +20,8 @@ import {
   shortAddress,
   sameAddress,
 } from "@/lib/marketplace/format";
-import type { CurrencyInfo } from "@/lib/marketplace/types";
+import { verificationTier } from "@/lib/marketplace/metadata";
+import type { CollectionMetadata, CurrencyInfo } from "@/lib/marketplace/types";
 import type { StepStatus, FlowStep } from "@/lib/marketplace/hooks/flow";
 import { DURATIONS, IPFS_GATEWAY, MEDIA_URL } from "@/lib/marketplace/config";
 import { mediaCandidates } from "@/lib/media/ipfs";
@@ -264,12 +265,67 @@ export function CollectionAvatar({
   );
 }
 
-export function VerifiedBadge({ className }: { className?: string }) {
+/** The collection's verification badge, or nothing when it has none. */
+export function VerifiedBadge({
+  meta,
+  className,
+}: {
+  meta: Pick<CollectionMetadata, "verified" | "verifiedTier">;
+  className?: string;
+}) {
+  const tier = verificationTier(meta);
+  if (tier === "none") return null;
+  if (tier === "gold") return <GoldBadge className={className} />;
   return (
     <BadgeCheck
       aria-label="Verified collection"
       className={cn("size-4 shrink-0 fill-iris text-paper", className)}
     />
+  );
+}
+
+const CHECK = "M6.233 11.423l3.429 3.428 5.683-6.206-1.347-1.247-4.4 4.795-2.072-2.072z";
+
+/**
+ * X's gold badge: a faceted metallic seal. The colours are fixed rather than
+ * themed so it reads as gold on paper, in dark mode and over banner art.
+ */
+export function GoldBadge({ className }: { className?: string }) {
+  // Unique ids: a shared gradient disappears when its first badge is hidden.
+  const id = useId().replace(/[^\w-]/g, "");
+  return (
+    <svg
+      viewBox="0 0 22 22"
+      role="img"
+      aria-label="Gold verified collection"
+      focusable="false"
+      className={cn("size-4 shrink-0", className)}
+    >
+      <title>Gold verified collection</title>
+      <defs>
+        <linearGradient id={`${id}-rim`} gradientUnits="userSpaceOnUse" x1="4.411" y1="2.495" x2="18.083" y2="21.508">
+          <stop offset="0" stopColor="#f4e72a" />
+          <stop offset="0.539" stopColor="#cd8105" />
+          <stop offset="0.68" stopColor="#cb7b00" />
+          <stop offset="1" stopColor="#f4e72a" />
+        </linearGradient>
+        <linearGradient id={`${id}-face`} gradientUnits="userSpaceOnUse" x1="5.355" y1="3.395" x2="16.361" y2="19.133">
+          <stop offset="0" stopColor="#f9e87f" />
+          <stop offset="0.406" stopColor="#e2b719" />
+          <stop offset="1" stopColor="#e2b719" />
+        </linearGradient>
+      </defs>
+      <path
+        fill={`url(#${id}-rim)`}
+        d="M13.324 3.848L11 1.6 8.676 3.848l-3.201-.453-.559 3.184L2.06 8.095 3.48 11l-1.42 2.904 2.856 1.516.559 3.184 3.201-.452L11 20.4l2.324-2.248 3.201.452.559-3.184 2.856-1.516L18.52 11l1.42-2.905-2.856-1.516-.559-3.184z"
+      />
+      <path
+        fill={`url(#${id}-face)`}
+        d="M13.101 4.533L11 2.5 8.899 4.533l-2.895-.41-.505 2.88-2.583 1.37L4.2 11l-1.284 2.627 2.583 1.37.505 2.88 2.895-.41L11 19.5l2.101-2.033 2.895.41.505-2.88 2.583-1.37L17.8 11l1.284-2.627-2.583-1.37-.505-2.88z"
+      />
+      <path fill="#b87400" transform="translate(0 1.1)" d={CHECK} />
+      <path fill="#fff" d={CHECK} />
+    </svg>
   );
 }
 

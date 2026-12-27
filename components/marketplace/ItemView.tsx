@@ -304,7 +304,7 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
           <div>
             <Link href={`/marketplace/${collection.slug}`} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-iris-deep hover:text-iris">
               {collection.meta.name}
-              {collection.meta.verified && <VerifiedBadge />}
+              <VerifiedBadge meta={collection.meta} />
             </Link>
             <h1 className="display mt-2 text-[clamp(2rem,4.6vw,3.2rem)] text-ink">{name}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-ink-soft">
