@@ -7,11 +7,15 @@
  * stores the winner in R2 and returns it. Each file is fetched from IPFS once;
  * after that every visitor gets it from Cloudflare's edge.
  *
+ * `/media/w800/ipfs/...` does the same for a resized WebP copy, made once by
+ * Cloudflare Images. When it cannot resize (the free plan stops at 5,000 new
+ * pictures a month) visitors get the original instead.
+ *
  * Served by the custom Worker entry (worker.ts) before the Next.js server is
  * loaded, so a fill costs a few ms of CPU. Pure apart from the injected fetch
  * and bucket, so the node test runner can exercise it.
  */
-import { parseIpfsKey, sniffMedia, type IpfsRef, type MediaType } from "./ipfs.ts";
+import { parseIpfsKey, RESIZED_PREFIX, RESIZED_WIDTH, sniffMedia, type IpfsRef, type MediaType } from "./ipfs.ts";
 
 /** Minimal structural view of the R2 binding used here. */
 export interface MediaObject {
@@ -29,8 +33,18 @@ export interface MediaBucket {
   ): Promise<unknown>;
 }
 
+/** The part of the Cloudflare Images binding used here. */
+export interface ImageResizer {
+  input(stream: ReadableStream): {
+    transform(options: { width: number; fit: "scale-down" }): {
+      output(options: { format: "image/webp"; quality: number }): Promise<{ response(): Response }>;
+    };
+  };
+}
+
 export interface MediaEnv {
   MEDIA_BUCKET?: MediaBucket;
+  IMAGES?: ImageResizer;
 }
 
 export interface MediaContext {
@@ -56,8 +70,13 @@ export const DEFAULT_GATEWAYS: readonly GatewaySpec[] = [
   { base: "https://dweb.link/ipfs/", delayMs: 2_500 },
 ];
 
-export const MEDIA_ROUTE_PREFIX = "/media/ipfs/";
+const ROUTE_BASE = "/media/";
+const ROUTES = [`${ROUTE_BASE}ipfs/`, `${ROUTE_BASE}${RESIZED_PREFIX}ipfs/`];
+export const isMediaPath = (pathname: string): boolean => ROUTES.some((route) => pathname.startsWith(route));
+
 const IMMUTABLE = "public, max-age=31536000, immutable";
+/** For an original standing in for its resized copy: try again tomorrow. */
+const STAND_IN = "public, max-age=86400";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_JSON_BYTES = 512 * 1024;
 const FILL_TIMEOUT_MS = 25_000;
@@ -78,10 +97,10 @@ class FillError extends Error {
   }
 }
 
-function mediaHeaders(contentType: string, source: "hit" | "fill"): Headers {
+function mediaHeaders(contentType: string, source: "hit" | "fill" | "original", cacheControl = IMMUTABLE): Headers {
   return new Headers({
     "content-type": contentType,
-    "cache-control": IMMUTABLE,
+    "cache-control": cacheControl,
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'; sandbox",
     "access-control-allow-origin": "*",
@@ -197,6 +216,22 @@ async function fill(ref: IpfsRef, options: Required<Omit<MediaOptions, "fetch">>
   }
 }
 
+async function resize(images: ImageResizer | undefined, bytes: Uint8Array<ArrayBuffer>): Promise<Filled | null> {
+  if (!images) return null;
+  try {
+    const result = await images
+      .input(new Response(bytes).body!)
+      .transform({ width: RESIZED_WIDTH, fit: "scale-down" })
+      .output({ format: "image/webp", quality: 82 });
+    const resized = new Uint8Array(await result.response().arrayBuffer());
+    // Also catches an error message returned in place of a picture.
+    return sniffMedia(resized) === "image/webp" ? { bytes: resized, contentType: "image/webp" } : null;
+  } catch (error) {
+    console.warn("[media] resize failed", error);
+    return null;
+  }
+}
+
 export async function handleMediaRequest(
   request: Request,
   env: MediaEnv,
@@ -207,43 +242,63 @@ export async function handleMediaRequest(
     return errorResponse(405, "Method not allowed");
   }
   const url = new URL(request.url);
-  const ref = url.pathname.startsWith(MEDIA_ROUTE_PREFIX)
-    ? parseIpfsKey(url.pathname.slice("/media/".length))
-    : null;
+  const path = isMediaPath(url.pathname) ? url.pathname.slice(ROUTE_BASE.length) : "";
+  const wantsResized = path.startsWith(RESIZED_PREFIX);
+  const ref = parseIpfsKey(wantsResized ? path.slice(RESIZED_PREFIX.length) : path);
   if (!ref) return errorResponse(400, "Not an IPFS media path");
 
   const head = request.method === "HEAD";
   const bucket = env.MEDIA_BUCKET;
 
-  const stored = await bucket?.get(ref.key).catch(() => null);
+  const key = wantsResized ? RESIZED_PREFIX + ref.key : ref.key;
+  const store = (at: string, file: Filled) => {
+    if (!bucket) return;
+    ctx.waitUntil(
+      Promise.resolve(
+        bucket.put(at, file.bytes, { httpMetadata: { contentType: file.contentType, cacheControl: IMMUTABLE } }),
+      ).catch((error) => console.warn("[media] mirror write failed", at, error)),
+    );
+  };
+
+  const stored = await bucket?.get(key).catch(() => null);
   if (stored) {
     const contentType = stored.httpMetadata?.contentType || "application/octet-stream";
     if (head) await stored.body.cancel().catch(() => undefined);
     return new Response(head ? null : stored.body, { headers: mediaHeaders(contentType, "hit") });
   }
 
-  let filled: Filled;
+  let filled: Filled | null = null;
   try {
-    filled = await fill(ref, {
+    const original = wantsResized ? await bucket?.get(ref.key).catch(() => null) : null;
+    if (original) {
+      const bytes = new Uint8Array(await new Response(original.body).arrayBuffer());
+      const contentType = sniffMedia(bytes);
+      if (contentType) filled = { bytes, contentType };
+    }
+    const mirrored = filled !== null;
+    filled ??= await fill(ref, {
       fetch: options.fetch ?? fetch,
       gateways: options.gateways ?? DEFAULT_GATEWAYS,
       maxImageBytes: options.maxImageBytes ?? MAX_IMAGE_BYTES,
       maxJsonBytes: options.maxJsonBytes ?? MAX_JSON_BYTES,
       timeoutMs: options.timeoutMs ?? FILL_TIMEOUT_MS,
     });
+    if (!mirrored) store(ref.key, filled);
   } catch (error) {
     const status = error instanceof FillError ? error.status : 502;
     return errorResponse(status, error instanceof Error ? error.message : "Fill failed");
   }
 
-  if (bucket) {
-    ctx.waitUntil(
-      Promise.resolve(
-        bucket.put(ref.key, filled.bytes, {
-          httpMetadata: { contentType: filled.contentType, cacheControl: IMMUTABLE },
-        }),
-      ).catch((error) => console.warn("[media] mirror write failed", ref.key, error)),
-    );
+  if (wantsResized) {
+    if (filled.contentType === "application/json") return errorResponse(415, "Not a picture");
+    const resized = await resize(env.IMAGES, filled.bytes);
+    if (!resized) {
+      return new Response(head ? null : filled.bytes, {
+        headers: mediaHeaders(filled.contentType, "original", STAND_IN),
+      });
+    }
+    store(key, resized);
+    filled = resized;
   }
   return new Response(head ? null : filled.bytes, { headers: mediaHeaders(filled.contentType, "fill") });
 }

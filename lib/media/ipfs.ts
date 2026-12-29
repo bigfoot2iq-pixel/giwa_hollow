@@ -14,6 +14,14 @@
 /** Same-origin Worker route that fills the mirror on a miss. */
 export const MEDIA_FILL_BASE = "/media";
 
+/**
+ * Resized WebP copies live beside the originals, under `w800/ipfs/<cid>/...`.
+ * One width serves everything from a 40px thumbnail to the mint page's artwork,
+ * so each picture is resized once and is usually cached before its next use.
+ */
+export const RESIZED_WIDTH = 800;
+export const RESIZED_PREFIX = `w${RESIZED_WIDTH}/`;
+
 // CIDv0 (base58btc sha2-256) and CIDv1 in base32, which is what NFT tooling
 // produces. Other multibase spellings are rare and simply skip the mirror.
 const CID_V0 = /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/;
@@ -97,6 +105,8 @@ export function parseIpfsKey(key: string): IpfsRef | null {
  * 2. the same-origin Worker route, which fills the mirror on a miss;
  * 3. the original URL (or `gateway` for a raw `ipfs://` URL).
  *
+ * `resized` puts the resized copy, from the same two places, before those.
+ *
  * Without a configured mirror, or for non-IPFS URLs, the source is returned
  * unchanged.
  */
@@ -104,15 +114,15 @@ export function mediaCandidates(
   url: string,
   mediaBase: string | undefined,
   gateway = "https://gateway.pinata.cloud/ipfs/",
+  resized = false,
 ): string[] {
   const ref = mediaBase ? parseIpfsRef(url) : null;
   if (!ref || !mediaBase) return [url];
   const fallback = url.startsWith("ipfs://")
     ? `${gateway.replace(/\/?$/, "/")}${ref.key.slice("ipfs/".length)}`
     : url;
-  const mirror = `${mediaBase.replace(/\/+$/, "")}/${ref.key}`;
-  const fill = `${MEDIA_FILL_BASE}/${ref.key}`;
-  return [...new Set([mirror, fill, fallback])];
+  const places = (key: string) => [`${mediaBase.replace(/\/+$/, "")}/${key}`, `${MEDIA_FILL_BASE}/${key}`];
+  return [...new Set([...(resized ? places(RESIZED_PREFIX + ref.key) : []), ...places(ref.key), fallback])];
 }
 
 export type MediaType =

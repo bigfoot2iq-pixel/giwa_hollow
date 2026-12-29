@@ -10,7 +10,7 @@ import { formatAmount } from "@/lib/marketplace/format";
 import { EXPLORER_URL } from "@/lib/marketplace/config";
 import type { MarketCollection } from "@/lib/marketplace/types";
 import type { LaunchpadDrop } from "./drops";
-import type { DropPhase, LaunchInfo } from "./schedule";
+import { dropState, type DropPhase, type LaunchInfo } from "./schedule";
 
 /** Collections are paid in ETH or ARIWA, both with 18 decimals. */
 export const PAYMENT_DECIMALS = 18;
@@ -50,14 +50,24 @@ export function dropCollection(drop: LaunchpadDrop): MarketCollection {
   };
 }
 
+/** How often a collection's page asks again: often while it mints, seldom otherwise. */
+const LIVE_REFRESH = { info: 6_000, activity: 20_000 };
+const IDLE_REFRESH = 60_000;
+
+const isMinting = (info: LaunchInfo | undefined): boolean =>
+  Boolean(info) && dropState(info!, Math.floor(Date.now() / 1000)).status === "live";
+
 /** Supply, price and schedule, straight from the collection's contract. */
-export function useLaunchInfo(address: Address | null | undefined, refetchInterval: number | false = false) {
+export function useLaunchInfo(address: Address | null | undefined, live = false) {
   const query = useReadContract({
     address: address ?? undefined,
     chainId: giwaSepolia.id,
     abi: LaunchpadCollectionABI,
     functionName: "launchInfo",
-    query: { enabled: Boolean(address), refetchInterval },
+    query: {
+      enabled: Boolean(address),
+      refetchInterval: live ? (query) => (isMinting(query.state.data as LaunchInfo | undefined) ? LIVE_REFRESH.info : IDLE_REFRESH) : false,
+    },
   });
   return { ...query, data: query.data as LaunchInfo | undefined };
 }
@@ -107,12 +117,12 @@ async function explorerPage<T>(address: Address, list: "transfers" | "holders"):
 }
 
 /** The latest transfers and the largest holders, one explorer page of each. */
-export function useDropActivity(address: Address | null | undefined) {
+export function useDropActivity(address: Address | null | undefined, info: LaunchInfo | undefined) {
   return useQuery({
     // "readContract" keys refresh after the visitor's own transactions.
     queryKey: ["readContract", "launchpad-activity", address],
     enabled: Boolean(address),
-    refetchInterval: 20_000,
+    refetchInterval: () => (isMinting(info) ? LIVE_REFRESH.activity : IDLE_REFRESH),
     queryFn: async () => {
       const [transferPage, holderPage] = await Promise.all([
         explorerPage<ExplorerTransfer>(address!, "transfers"),

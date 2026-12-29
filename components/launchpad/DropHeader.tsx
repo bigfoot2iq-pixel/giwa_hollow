@@ -38,6 +38,7 @@ export function DropHeader({
       <div className="relative overflow-hidden rounded-[30px] border border-ink/10">
         {/* Without a banner the cover stands in, blurred so it reads as a backdrop. */}
         <NftImage
+          resized
           sources={[banner ?? image]}
           alt=""
           eager
@@ -47,7 +48,7 @@ export function DropHeader({
         <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(29,24,38,0.1)_0%,rgba(29,24,38,0.25)_40%,rgba(29,24,38,0.85)_100%)]" />
         <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-4 p-5 sm:p-7">
           <div className="flex min-w-0 items-end gap-4">
-            <CollectionAvatar src={image} name={drop.name} className="size-20 shrink-0 rounded-[22px] border-4 border-white/80 text-3xl sm:size-24" />
+            <NftImage resized eager sources={[image]} alt="" className="size-20 shrink-0 rounded-[22px] border-4 border-white/80 sm:size-24" />
             <div className="min-w-0 pb-1 text-white">
               <h1 className="font-header text-[clamp(1.6rem,4vw,2.6rem)] font-extrabold leading-none tracking-[-0.04em]">{drop.name}</h1>
               <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[10px] tracking-[0.06em] text-white/85">

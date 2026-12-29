@@ -1,5 +1,3 @@
-"use client";
-
 import ReactDOM from "react-dom";
 import { giwaSepolia } from "@/lib/contracts/config";
 import { EXPLORER_URL, IPFS_GATEWAY, MEDIA_URL } from "@/lib/marketplace/config";
@@ -16,6 +14,9 @@ function origin(url: string | undefined): string | undefined {
  * Opens connections to the hosts a marketplace page reads from while the HTML
  * is still parsing, so the first RPC call, explorer scan and artwork request
  * skip DNS + TLS setup (they otherwise run back to back after hydration).
+ *
+ * Keep this a server component: everything under Web3Provider renders only in
+ * the browser, so hints from a client component never reach the HTML.
  */
 export function ConnectionHints() {
   const rpc = origin(giwaSepolia.rpcUrls.default.http[0]);

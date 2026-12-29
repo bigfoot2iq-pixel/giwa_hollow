@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import type { Address } from "viem";
 import { AddressLink, EmptyState, Skeleton } from "@/components/marketplace/ui";
 import type { TokenHolder } from "@/lib/launchpad/hooks";
@@ -7,7 +8,7 @@ import { formatCount } from "@/lib/marketplace/format";
 import { ExplorerError, ExplorerLink } from "./DropActivity";
 
 /** The wallets with the most NFTs, and their share of what is minted. */
-export function DropHolders({
+export const DropHolders = memo(function DropHolders({
   address, holders, owners, minted, isLoading, viewer,
 }: {
   address: Address;
@@ -60,4 +61,4 @@ export function DropHolders({
       )}
     </>
   );
-}
+});

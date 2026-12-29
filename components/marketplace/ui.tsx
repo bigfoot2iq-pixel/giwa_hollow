@@ -182,6 +182,7 @@ export function NftImage({
   imgClassName,
   eager = false,
   loading = false,
+  resized = false,
 }: {
   sources: (string | undefined | null)[];
   alt: string;
@@ -191,12 +192,14 @@ export function NftImage({
   eager?: boolean;
   /** Sources are still being resolved: shimmer instead of "No image". */
   loading?: boolean;
+  /** Prefer the mirror's resized copy of IPFS art; the original stays the fallback. */
+  resized?: boolean;
 }) {
   const list = [
     ...new Set(
       sources
         .filter((s): s is string => Boolean(s))
-        .flatMap((s) => mediaCandidates(s, MEDIA_URL, IPFS_GATEWAY)),
+        .flatMap((s) => mediaCandidates(s, MEDIA_URL, IPFS_GATEWAY, resized)),
     ),
   ];
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());

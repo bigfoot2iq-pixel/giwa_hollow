@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ArrowRightLeft, ArrowUpRight, Sparkles } from "lucide-react";
 import { zeroAddress, type Address } from "viem";
 import { AddressLink, EmptyState, NftImage, Skeleton } from "@/components/marketplace/ui";
@@ -15,7 +15,7 @@ import { NftViewer, useDropNft } from "./DropNfts";
 const PAGE = 10;
 
 /** Mints and transfers, newest first. */
-export function DropActivity({
+export const DropActivity = memo(function DropActivity({
   collection, transfers, isError, viewer,
 }: {
   collection: MarketCollection;
@@ -83,13 +83,13 @@ export function DropActivity({
       {open !== null && <NftViewer collection={collection} tokenId={open} onClose={() => setOpen(null)} />}
     </>
   );
-}
+});
 
 function ItemButton({ collection, tokenId, onOpen }: { collection: MarketCollection; tokenId: bigint; onOpen: () => void }) {
   const { name, image } = useDropNft(collection, tokenId);
   return (
     <button type="button" onClick={onOpen} className="flex items-center gap-2.5 font-semibold text-ink transition hover:text-iris-deep">
-      <NftImage {...image} alt="" className="size-10 shrink-0 rounded-lg" />
+      <NftImage resized {...image} alt="" className="size-10 shrink-0 rounded-lg" />
       <span className="max-w-40 truncate">{name}</span>
     </button>
   );

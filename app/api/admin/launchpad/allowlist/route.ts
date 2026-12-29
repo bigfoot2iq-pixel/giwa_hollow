@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/db/server";
 import { MAX_ALLOWLIST_WALLETS } from "@/lib/launchpad/allowlist";
 import { jsonError, requireAdmin } from "@/lib/launchpad/api-auth";
-import { ALLOWLIST_TABLE, allowlistUploadSchema, isRoot } from "@/lib/launchpad/drops";
+import { ALLOWLIST_TABLE, isRoot } from "@/lib/launchpad/drops";
+import { allowlistUploadSchema } from "@/lib/launchpad/drops-schema";
 import { NO_STORE, dropDbError, invalidBody } from "@/lib/launchpad/drops-server";
 
 export const dynamic = "force-dynamic";

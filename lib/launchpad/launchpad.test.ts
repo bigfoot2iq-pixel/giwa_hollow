@@ -4,7 +4,8 @@ import { concat, keccak256, type Address, type Hex } from "viem";
 import { createDbClient } from "../db/client.ts";
 import { testDatabase } from "../db/testing.ts";
 import { allowlistLeaf, buildAllowlist, decodeProof, encodeProof, parseWalletList } from "./allowlist.ts";
-import { createDropSchema, dropTab, metadataBaseUri, normalizeArt, updateDropSchema } from "./drops.ts";
+import { dropTab, metadataBaseUri, normalizeArt } from "./drops.ts";
+import { createDropSchema, updateDropSchema } from "./drops-schema.ts";
 import { buildSchedule, dropState, toDropPhases, type PhaseForm, type ScheduleForm } from "./schedule.ts";
 
 const wallet = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;

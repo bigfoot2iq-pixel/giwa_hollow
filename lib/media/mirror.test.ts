@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handleMediaRequest, type MediaBucket, type MediaObject } from "./mirror.ts";
+import { handleMediaRequest, type ImageResizer, type MediaBucket, type MediaObject } from "./mirror.ts";
 
 const CID = "bafkreigiitxozyr6evd33j7g757u3cl56qtykckoi5c3bfvclhhfdjy5li";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -224,4 +224,68 @@ test("without a bucket binding the route still proxies (nothing is stored)", asy
   });
   assert.equal(response.status, 200);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), PNG);
+});
+
+const WEBP = new Uint8Array([...new TextEncoder().encode("RIFF"), 0, 0, 0, 0, ...new TextEncoder().encode("WEBPVP8 ")]);
+
+/** A stand-in for the Cloudflare Images binding that answers with `body`. */
+function resizer(body: () => Uint8Array<ArrayBuffer>) {
+  const widths: number[] = [];
+  const images: ImageResizer = {
+    input: () => ({
+      transform: ({ width }) => {
+        widths.push(width);
+        return { output: async () => ({ response: () => new Response(body()) }) };
+      },
+    }),
+  };
+  return { images, widths };
+}
+
+test("a resized copy is made once, from the mirrored original, and stored beside it", async () => {
+  const { bucket, puts } = memoryBucket({ [`ipfs/${CID}`]: { bytes: PNG, contentType: "image/png" } });
+  const { fetchImpl, calls } = upstream({});
+  const { images, widths } = resizer(() => WEBP);
+  const { ctx, settle } = context();
+  const env = { MEDIA_BUCKET: bucket, IMAGES: images };
+  const load = () => handleMediaRequest(request(`/media/w800/ipfs/${CID}`), env, ctx, { fetch: fetchImpl, gateways: GATEWAYS });
+
+  const first = await load();
+  assert.equal(first.headers.get("content-type"), "image/webp");
+  assert.deepEqual(new Uint8Array(await first.arrayBuffer()), WEBP);
+  await settle();
+  assert.deepEqual(puts, [`w800/ipfs/${CID}`]);
+
+  assert.equal((await load()).headers.get("x-ariwa-media"), "hit");
+  assert.deepEqual(widths, [800]);
+  assert.equal(calls.length, 0, "never asked a gateway");
+});
+
+test("a picture that cannot be resized is served as it is, and not stored as resized", async () => {
+  const quotaReached = resizer(() => {
+    throw new Error("9422");
+  });
+  const errorBody = resizer(() => new TextEncoder().encode("ERROR 9422"));
+  for (const IMAGES of [undefined, quotaReached.images, errorBody.images]) {
+    const { bucket, puts } = memoryBucket();
+    const { fetchImpl } = upstream({ "fast.example": async () => new Response(PNG) });
+    const { ctx, settle } = context();
+    const response = await handleMediaRequest(request(`/media/w800/ipfs/${CID}`), { MEDIA_BUCKET: bucket, IMAGES }, ctx, {
+      fetch: fetchImpl,
+      gateways: GATEWAYS,
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/png");
+    assert.equal(response.headers.get("cache-control"), "public, max-age=86400");
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), PNG);
+    await settle();
+    assert.deepEqual(puts, [`ipfs/${CID}`]);
+  }
+});
+
+test("metadata has no resized copy", async () => {
+  const { bucket } = memoryBucket({ [`ipfs/${CID}`]: { bytes: JSON_BYTES, contentType: "application/json" } });
+  const { ctx } = context();
+  const response = await handleMediaRequest(request(`/media/w800/ipfs/${CID}`), { MEDIA_BUCKET: bucket }, ctx, {});
+  assert.equal(response.status, 415);
 });

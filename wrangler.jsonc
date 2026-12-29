@@ -57,6 +57,10 @@
       "bucket_name": "ariwa-media"
     }
   ],
+  // Cloudflare Images, for the resized artwork in lib/media/mirror.ts. The free
+  // plan covers 5,000 new pictures a month and refuses more instead of charging;
+  // on a paid Images plan they cost $0.50 per 1,000.
+  "images": { "binding": "IMAGES" },
   // Marketplace indexer (lib/market-indexer): one object that follows the chain
   // and writes the public JSON snapshots under market/v1/ in MEDIA_BUCKET.
   "durable_objects": {

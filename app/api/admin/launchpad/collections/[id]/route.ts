@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/db/server";
 import { jsonError, requireAdmin } from "@/lib/launchpad/api-auth";
-import { DROPS_TABLE, updateDropSchema } from "@/lib/launchpad/drops";
+import { DROPS_TABLE } from "@/lib/launchpad/drops";
+import { updateDropSchema } from "@/lib/launchpad/drops-schema";
 import { NO_STORE, dropDbError, invalidBody } from "@/lib/launchpad/drops-server";
 
 export const dynamic = "force-dynamic";

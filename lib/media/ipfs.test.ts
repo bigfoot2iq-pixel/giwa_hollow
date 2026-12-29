@@ -54,6 +54,14 @@ test("media candidates: mirror, then the filling Worker, then the original", () 
   ]);
   // Trailing slash on the configured base is tolerated.
   assert.equal(mediaCandidates(original, `${MEDIA}/`)[0], `${MEDIA}/ipfs/${V1}`);
+  // Resized copies come first, from the same two places.
+  assert.deepEqual(mediaCandidates(original, MEDIA, undefined, true), [
+    `${MEDIA}/w800/ipfs/${V1}`,
+    `/media/w800/ipfs/${V1}`,
+    `${MEDIA}/ipfs/${V1}`,
+    `/media/ipfs/${V1}`,
+    original,
+  ]);
   // A raw ipfs:// URL is not loadable by a browser: fall back to a gateway.
   assert.deepEqual(mediaCandidates(`ipfs://${V1}/2.png`, MEDIA, "https://gw.example/ipfs/"), [
     `${MEDIA}/ipfs/${V1}/2.png`,

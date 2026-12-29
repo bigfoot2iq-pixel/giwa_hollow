@@ -18,9 +18,6 @@ import { DropMintPanel } from "./DropMintPanel";
 import { DropArtwork, DropNftGrid, MintReveal } from "./DropNfts";
 import { DropSchedule } from "./DropSchedule";
 
-/** Keeps the counter moving, and picks up a schedule the owner changed. */
-const LIVE_REFRESH_MS = 6_000;
-
 /** /launchpad/<slug>. */
 export function DropView({ slug }: { slug: string }) {
   const drops = useDrops();
@@ -54,10 +51,14 @@ export function DropView({ slug }: { slug: string }) {
 type DropTabId = "mint" | "items" | "activity" | "holders" | "mine";
 const ITEMS_PAGE = 20;
 
+/** Token ids count up from 1 in mint order: this is newest first. */
+const latestIds = (minted: number, count: number): bigint[] =>
+  Array.from({ length: Math.min(count, minted) }, (_, i) => BigInt(minted - i));
+
 function Drop({ drop }: { drop: LaunchpadDrop }) {
   const { address } = useAccount();
-  const { data: info, isError, refetch } = useLaunchInfo(drop.contract_address, LIVE_REFRESH_MS);
-  const activity = useDropActivity(drop.contract_address);
+  const { data: info, isError, refetch } = useLaunchInfo(drop.contract_address, true);
+  const activity = useDropActivity(drop.contract_address, info);
   const now = useNow();
   const state = info && dropState(info, now);
   const phases = info ? toDropPhases(info) : [];
@@ -72,15 +73,22 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
   const [reveal, setReveal] = useState<(typeof mints)[number] | null>(null);
   const holdings = useOwnedTokens(address, [collection]);
   // The explorer needs a moment to index a mint, so add this visit's own.
-  const owned = [
-    ...new Set([
-      ...mints.filter((mint) => mint.wallet === address).flatMap((mint) => mint.tokenIds),
-      ...(holdings.data ?? []).map((token) => token.tokenId),
-    ]),
-  ].sort((a, b) => (a < b ? 1 : -1));
-  // Token ids count up from 1 in mint order: this is newest first.
+  const held = holdings.data;
+  // Stable lists: the countdown re-renders this page every second, and the
+  // memoized grids below should not follow it.
+  const owned = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...mints.filter((mint) => mint.wallet === address).flatMap((mint) => mint.tokenIds),
+          ...(held ?? []).map((token) => token.tokenId),
+        ]),
+      ].sort((a, b) => (a < b ? 1 : -1)),
+    [mints, held, address],
+  );
   const minted = Number(info?.totalMinted ?? 0n);
-  const latest = (count: number) => Array.from({ length: Math.min(count, minted) }, (_, i) => BigInt(minted - i));
+  const newest = useMemo(() => latestIds(minted, 3), [minted]);
+  const items = useMemo(() => latestIds(minted, itemCount), [minted, itemCount]);
 
   return (
     <section className="section-shell pb-20 pt-6">
@@ -111,7 +119,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
       {tab === "mint" && (
         <>
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8">
-            <DropArtwork drop={drop} collection={collection} latest={latest(3)} />
+            <DropArtwork drop={drop} collection={collection} latest={newest} />
             <div className="space-y-6">
               <h2 className="font-header text-[26px] font-extrabold tracking-[-0.04em] text-ink">Mint {drop.name}</h2>
               {info && state ? (
@@ -158,7 +166,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
         <div className="mt-6">
           {minted > 0 ? (
             <>
-              <DropNftGrid collection={collection} tokenIds={latest(itemCount)} />
+              <DropNftGrid collection={collection} tokenIds={items} />
               {itemCount < minted && (
                 <button type="button" onClick={() => setItemCount(itemCount + ITEMS_PAGE)} className="btn-soft mx-auto mt-6 flex h-11 px-6 text-[11px]">
                   Show more

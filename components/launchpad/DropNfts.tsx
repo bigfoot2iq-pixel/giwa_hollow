@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { ArrowUpRight, Share2 } from "lucide-react";
 import Link from "@/components/ui/link";
 import { Modal, NftImage } from "@/components/marketplace/ui";
@@ -30,7 +30,7 @@ function NftCard({ collection, tokenId, onOpen }: { collection: MarketCollection
       onClick={onOpen}
       className="group overflow-hidden rounded-[22px] border border-ink/10 bg-paper text-left transition duration-300 hover:-translate-y-1 hover:border-iris/30"
     >
-      <NftImage {...image} alt={name} className="aspect-square" imgClassName="group-hover:scale-[1.04] transition duration-500" />
+      <NftImage resized {...image} alt={name} className="aspect-square" imgClassName="group-hover:scale-[1.04] transition duration-500" />
       <div className="px-3.5 py-3">
         <p className="truncate text-[12.5px] font-semibold text-ink">{name}</p>
         <p className="mt-0.5 truncate font-mono text-[9.5px] text-ink-mute">{collection.meta.name} · #{String(tokenId)}</p>
@@ -40,13 +40,13 @@ function NftCard({ collection, tokenId, onOpen }: { collection: MarketCollection
 }
 
 /** The cover with a few real pieces under it; picking one shows it large. */
-export function DropArtwork({ drop, collection, latest }: { drop: LaunchpadDrop; collection: MarketCollection; latest: bigint[] }) {
+export const DropArtwork = memo(function DropArtwork({ drop, collection, latest }: { drop: LaunchpadDrop; collection: MarketCollection; latest: bigint[] }) {
   const [picked, setPicked] = useState<bigint | null>(null);
   const cover = resolveMediaUrl(drop.image_url);
   return (
     <div className="lg:sticky lg:top-[100px]">
       {picked === null ? (
-        <NftImage sources={[cover]} alt={`${drop.name} artwork`} eager className="aspect-square w-full rounded-[26px] border border-ink/[0.08]" />
+        <NftImage resized sources={[cover]} alt={`${drop.name} artwork`} eager className="aspect-square w-full rounded-[26px] border border-ink/[0.08]" />
       ) : (
         <LargeNft key={String(picked)} collection={collection} tokenId={picked} />
       )}
@@ -59,7 +59,7 @@ export function DropArtwork({ drop, collection, latest }: { drop: LaunchpadDrop;
             onClick={() => setPicked(null)}
             className={cn("overflow-hidden rounded-2xl border-2 transition", picked === null ? "border-iris" : "border-transparent opacity-70 hover:opacity-100")}
           >
-            <NftImage sources={[cover]} alt="" className="aspect-square w-full" />
+            <NftImage resized sources={[cover]} alt="" className="aspect-square w-full" />
           </button>
           {latest.map((id) => (
             <Thumb key={String(id)} collection={collection} tokenId={id} active={picked === id} onSelect={() => setPicked(id)} size="aspect-square w-full" />
@@ -68,15 +68,15 @@ export function DropArtwork({ drop, collection, latest }: { drop: LaunchpadDrop;
       )}
     </div>
   );
-}
+});
 
 function LargeNft({ collection, tokenId }: { collection: MarketCollection; tokenId: bigint }) {
   const { name, image } = useDropNft(collection, tokenId);
-  return <NftImage {...image} alt={name} eager className="aspect-square w-full rounded-[26px] border border-ink/[0.08]" />;
+  return <NftImage resized {...image} alt={name} eager className="aspect-square w-full rounded-[26px] border border-ink/[0.08]" />;
 }
 
 /** A grid of a collection's NFTs; each opens in a viewer. */
-export function DropNftGrid({ collection, tokenIds }: { collection: MarketCollection; tokenIds: bigint[] }) {
+export const DropNftGrid = memo(function DropNftGrid({ collection, tokenIds }: { collection: MarketCollection; tokenIds: bigint[] }) {
   const [open, setOpen] = useState<bigint | null>(null);
   return (
     <>
@@ -86,13 +86,13 @@ export function DropNftGrid({ collection, tokenIds }: { collection: MarketCollec
       {open !== null && <NftViewer collection={collection} tokenId={open} onClose={() => setOpen(null)} />}
     </>
   );
-}
+});
 
 export function NftViewer({ collection, tokenId, onClose }: { collection: MarketCollection; tokenId: bigint; onClose: () => void }) {
   const { meta, name, image } = useDropNft(collection, tokenId);
   return (
     <Modal open onClose={onClose} eyebrow={collection.meta.name} title={name}>
-      <NftImage {...image} alt={name} eager className="aspect-square rounded-[22px]" />
+      <NftImage resized {...image} alt={name} eager className="aspect-square rounded-[22px]" />
       {meta?.description && <p className="mt-4 whitespace-pre-line text-[12px] leading-6 text-ink-soft">{meta.description}</p>}
       <Traits traits={meta?.traits} />
       <a
@@ -157,7 +157,7 @@ export function MintReveal({
       }
     >
       <div key={String(selected)} className="animate-rise">
-        <NftImage {...image} alt={name} eager className="aspect-square rounded-[22px]" />
+        <NftImage resized {...image} alt={name} eager className="aspect-square rounded-[22px]" />
       </div>
       {many && (
         <>
@@ -197,7 +197,7 @@ function Thumb({
       onClick={onSelect}
       className={cn("shrink-0 overflow-hidden rounded-xl border-2 transition", active ? "border-iris" : "border-transparent opacity-70 hover:opacity-100")}
     >
-      <NftImage {...image} alt="" className={size} />
+      <NftImage resized {...image} alt="" className={size} />
     </button>
   );
 }

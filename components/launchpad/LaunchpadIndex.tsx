@@ -22,6 +22,9 @@ const TABS: { id: DropTab; label: string; empty: string }[] = [
   { id: "soldout", label: "Sold out", empty: "Nothing has sold out yet" },
 ];
 
+/** Cards in the first row on a wide screen: their art loads ahead of the rest. */
+const FIRST_ROW = 3;
+
 /** /launchpad: every collection by status, each linking to its own mint page. */
 export function LaunchpadIndex() {
   const [tab, setTab] = useState<DropTab>("upcoming");
@@ -38,14 +41,14 @@ export function LaunchpadIndex() {
   const ariwa = useAriwaDrop();
   const loading = drops.isLoading || infos.isLoading || ariwa.isLoading;
 
-  const cards: { tab: DropTab; card: ReactNode }[] = list.map((drop, index) => {
+  const cards: { tab: DropTab; card: (eager: boolean) => ReactNode }[] = list.map((drop, index) => {
     const info = infos.data?.[index]?.result as LaunchInfo | undefined;
     return {
       tab: dropTab(drop.status, info),
-      card: <DropCard key={drop.id} drop={drop} info={info} failed={!info && !infos.isLoading} />,
+      card: (eager) => <DropCard key={drop.id} drop={drop} info={info} failed={!info && !infos.isLoading} eager={eager} />,
     };
   });
-  cards.push({ tab: ariwa.tab, card: <AriwaCard key="ariwa" {...ariwa} /> });
+  cards.push({ tab: ariwa.tab, card: (eager) => <AriwaCard key="ariwa" {...ariwa} eager={eager} /> });
   const shown = cards.filter((entry) => entry.tab === tab);
 
   return (
@@ -84,7 +87,7 @@ export function LaunchpadIndex() {
               {[0, 1, 2].map((key) => <Skeleton key={key} className="aspect-[4/5] rounded-[26px]" />)}
             </div>
           ) : shown.length ? (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{shown.map((entry) => entry.card)}</div>
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{shown.map((entry, index) => entry.card(index < FIRST_ROW))}</div>
           ) : (
             !drops.isError && <EmptyState title={TABS.find((entry) => entry.id === tab)!.empty} />
           )}
@@ -103,7 +106,7 @@ export function LaunchpadIndex() {
   );
 }
 
-function DropCard({ drop, info, failed }: { drop: LaunchpadDrop; info: LaunchInfo | undefined; failed: boolean }) {
+function DropCard({ drop, info, failed, eager }: { drop: LaunchpadDrop; info: LaunchInfo | undefined; failed: boolean; eager: boolean }) {
   const now = useNow();
   const state = info && dropState(info, now);
 
@@ -122,6 +125,7 @@ function DropCard({ drop, info, failed }: { drop: LaunchpadDrop; info: LaunchInf
       image={resolveMediaUrl(drop.image_url)}
       status={dropStatus(state, failed, drop.status)}
       line={line}
+      eager={eager}
     >
       {info && <MintProgress minted={info.totalMinted} supply={info.maxSupply} />}
     </Card>
@@ -141,7 +145,7 @@ function useAriwaDrop() {
   return { isLoading, counts, open, tab: dropTab(open ? "open" : "upcoming", counts) };
 }
 
-function AriwaCard({ counts, open, tab }: ReturnType<typeof useAriwaDrop>) {
+function AriwaCard({ counts, open, tab, eager }: ReturnType<typeof useAriwaDrop> & { eager: boolean }) {
   let status: DropStatus = { label: "Unavailable", tone: "error", detail: "" };
   if (tab === "soldout") status = { label: "Sold out", tone: "soldout", detail: "" };
   else if (open) status = { label: "Live", tone: "live", detail: "" };
@@ -154,6 +158,7 @@ function AriwaCard({ counts, open, tab }: ReturnType<typeof useAriwaDrop>) {
       description="ARIWA's first drop. 2,222 soft residents with on-chain supply."
       image="/art/nft/1.png"
       status={status}
+      eager={eager}
     >
       {counts && <MintProgress minted={counts.totalMinted} supply={counts.maxSupply} />}
     </Card>
@@ -161,7 +166,7 @@ function AriwaCard({ counts, open, tab }: ReturnType<typeof useAriwaDrop>) {
 }
 
 function Card({
-  href, name, description, image, status, line, children,
+  href, name, description, image, status, line, eager, children,
 }: {
   href: string;
   name: string;
@@ -169,6 +174,7 @@ function Card({
   image: string | undefined;
   status: DropStatus;
   line?: string;
+  eager: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -176,7 +182,7 @@ function Card({
       href={href}
       className="ui-container group flex flex-col overflow-hidden rounded-[26px] transition duration-300 hover:-translate-y-1"
     >
-      <NftImage sources={[image]} alt={`${name} artwork`} className="aspect-square w-full" />
+      <NftImage resized eager={eager} sources={[image]} alt={`${name} artwork`} className="aspect-square w-full" />
       <div className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="truncate font-header text-[19px] font-extrabold tracking-[-0.03em] text-ink">{name}</h2>
