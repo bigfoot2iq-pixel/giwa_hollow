@@ -112,7 +112,7 @@ npm run dev
 | `/launchpad/<slug>` | Mint page of a collection added from `/admin` |
 | `/create` | Community form to request a collection launch |
 | `/raffles` | **Platform** raffles created by the admin (maintenance until toggled) |
-| `/admin` | Admin-only: launchpad, raffles, NFT collection controls and launch requests |
+| `/admin` | Admin-only: launchpad collections, launch requests and raffles |
 | `/leaderboard` | Community and token-holder rankings |
 
 ## Notes

@@ -13,6 +13,7 @@ import { dropTab, type DropListing, type LaunchpadDrop } from "@/lib/launchpad/d
 import { useLaunchInfo, useNow } from "@/lib/launchpad/hooks";
 import { dropState } from "@/lib/launchpad/schedule";
 import { resolveMediaUrl } from "@/lib/marketplace/metadata";
+import { AriwaCollectionRow } from "./AriwaCollectionRow";
 import { LaunchpadCollectionEditor } from "./LaunchpadCollectionEditor";
 
 export type AdminRequest = <T>(path: string, init?: { method: string; body?: unknown }) => Promise<T>;
@@ -114,7 +115,7 @@ export function LaunchpadCollections() {
       )}
       {!drops && !error && <Skeleton className="m-6 h-16" />}
       {drops?.length === 0 && editing !== "new" && (
-        <p className="px-6 py-8 text-[12px] text-ink-soft">No collections yet. Add one to give it a page under /launchpad.</p>
+        <p className="px-6 py-8 text-[12px] text-ink-soft">No new collections yet. Add one to give it a page under /launchpad.</p>
       )}
 
       <ul className="divide-y divide-ink/[0.08]">
@@ -136,6 +137,7 @@ export function LaunchpadCollections() {
             )}
           </li>
         ))}
+        <li><AriwaCollectionRow /></li>
       </ul>
     </div>
   );

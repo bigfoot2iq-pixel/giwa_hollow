@@ -15,7 +15,6 @@ import { useAdminAuth } from "@/lib/hooks/useAdminAuth";
 import { contracts, AriwaTokenABI, THE_ARIWA_GAME_ADDRESS, THE_ARIWA_GAME_ABI } from "@/lib/contracts";
 import { RafflesMaintenanceToggle } from "@/components/admin/RafflesMaintenanceToggle";
 import { LaunchpadCollections } from "@/components/admin/LaunchpadCollections";
-import { LaunchpadSettings } from "@/components/admin/LaunchpadSettings";
 import { LaunchpadRequests } from "@/components/admin/LaunchpadRequests";
 import { SwapPoolSettings } from "@/components/admin/SwapPoolSettings";
 import { MarketplaceAdmin } from "@/components/admin/MarketplaceAdmin";
@@ -284,8 +283,8 @@ export default function AdminDashboard() {
                 NFT Launchpad
               </h2>
               <p className="mt-2 max-w-2xl text-[13px] leading-6 text-ink-soft">
-                Add collections and their mint phases, control ARIWA&apos;s own
-                drop, and review community collection requests.
+                Add collections, set their status and mint phases, and review
+                community collection requests.
               </p>
             </div>
             <Link
@@ -300,7 +299,6 @@ export default function AdminDashboard() {
           </div>
 
           <LaunchpadCollections />
-          <LaunchpadSettings />
           <LaunchpadRequests />
         </div>
       )}

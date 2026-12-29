@@ -1,9 +1,4 @@
-import {
-  HOLDER_CHAINS,
-  HOLDER_CHAIN_KEYS,
-  isHolderChainKey,
-  type HolderChainKey,
-} from "./chains";
+import { isHolderChainKey, type HolderChainKey } from "./chains";
 
 export const HOLDER_REQUIREMENTS_CONFIG_KEY = "launchpad_holder_requirements";
 export const RAFFLES_MAINTENANCE_CONFIG_KEY = "raffles_maintenance";
@@ -12,17 +7,6 @@ export interface HolderRequirement {
   chain: HolderChainKey;
   /** Minimum native-token balance as a human-readable decimal string. */
   minAmount: string;
-}
-
-/**
- * The gate ships with one requirement per supported chain. The chain and its
- * native currency are fixed; only `minAmount` is meant to be edited by admins.
- */
-export function getDefaultHolderRequirements(): HolderRequirement[] {
-  return HOLDER_CHAIN_KEYS.map((chain) => ({
-    chain,
-    minAmount: HOLDER_CHAINS[chain].defaultMinAmount,
-  }));
 }
 
 // Native-token amounts have 18 decimals. Reject longer fractions early so a
@@ -72,17 +56,4 @@ export function parseHolderRequirements(value: unknown): HolderRequirement[] {
   }
 
   return requirements;
-}
-
-export function serializeHolderRequirements(
-  requirements: HolderRequirement[]
-): string {
-  return JSON.stringify(
-    requirements.filter(
-      (requirement) =>
-        isHolderChainKey(requirement.chain) &&
-        MIN_AMOUNT_PATTERN.test(requirement.minAmount) &&
-        Number(requirement.minAmount) > 0
-    )
-  );
 }
