@@ -3,7 +3,6 @@ import type { ZodError } from "zod";
 import { isMissingTableError } from "@/lib/db/errors";
 import type { DbError } from "@/lib/db/d1";
 import { jsonError } from "./api-auth";
-import { DROPS_MIGRATION } from "./drops";
 
 export const NO_STORE = { headers: { "Cache-Control": "no-store" } } as const;
 
@@ -13,8 +12,9 @@ export function invalidBody(error: ZodError): NextResponse {
 
 /** Response for a failed query on the launchpad collection tables. */
 export function dropDbError(error: DbError, action: string): NextResponse {
-  if (isMissingTableError(error)) {
-    return jsonError(`Launchpad collections are not set up yet. Apply ${DROPS_MIGRATION} (npm run db:migrate), then retry.`, 503);
+  // 42703: the table exists, but a later migration has not added its column yet.
+  if (isMissingTableError(error) || error.code === "42703") {
+    return jsonError("The launchpad database is out of date. Run npm run db:migrate, then retry.", 503);
   }
   if (error.code === "23505") {
     return jsonError(

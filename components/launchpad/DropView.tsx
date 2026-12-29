@@ -78,7 +78,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
           <div className="ui-container rounded-[30px] p-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="font-header text-[28px] font-extrabold leading-none tracking-[-0.045em] text-ink">{drop.name}</h1>
-              <DropStatusPill status={dropStatus(state, isError)} />
+              <DropStatusPill status={dropStatus(state, isError, drop.status)} />
             </div>
             <p className="mt-3 whitespace-pre-line text-[12.5px] leading-6 text-ink-soft">{drop.description}</p>
             <div className="mt-4 flex flex-wrap gap-1.5">
@@ -117,7 +117,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
                     phase={phase}
                     info={info}
                     now={now}
-                    current={state.status === "live" && index === activeIndex}
+                    current={drop.status !== "upcoming" && state.status === "live" && index === activeIndex}
                     entry={allowlist[index].data}
                   />
                 ))}

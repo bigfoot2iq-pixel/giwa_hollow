@@ -84,7 +84,7 @@ in the repo for a future deliberate re-enable. See
 | `/marketplace/[slug]/[tokenId]` | Item: buy, cart, offers, list/edit/cancel, transfer, history |
 | `/profile` | Balances plus marketplace: collected (bulk list), listings, offers made/received, activity, proceeds. `?address=` opens another collector |
 | `/marketplace/request` | Creators request a listing for an existing ERC-721 (admin approves) |
-| `/launchpad` | Every launchpad collection |
+| `/launchpad` | Launchpad collections in Upcoming, Open and Sold out tabs (status is set in `/admin`; sold out is read from the contract) |
 | `/launchpad/ariwa` | Mint ARIWA's own collection (holder-gated, one NFT per user) |
 | `/launchpad/<slug>` | Mint page of a collection added from `/admin` |
 | `/create` | Community form to request a collection launch |

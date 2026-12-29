@@ -229,7 +229,7 @@ function DeployForm({
 
       setProgress("Publishing the page…");
       await attach(saved.id, deployed);
-      toast.success(`${saved.name} is on the launchpad.`);
+      toast.success(`${saved.name} is on the launchpad as Upcoming. Set it to Open when minting should start.`);
     } catch (deployError) {
       if (deployed) {
         // The contract exists: keep its address so a retry cannot deploy a second one.

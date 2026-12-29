@@ -57,6 +57,19 @@ export function DropMintPanel({
   });
   const balance = isNative ? nativeBalance.data?.value : tokenBalance.data;
 
+  if (drop.status === "upcoming" && state.status !== "soldout") {
+    return (
+      <Panel>
+        <p className="font-header text-lg font-extrabold tracking-[-0.03em] text-ink">Upcoming</p>
+        <p className="mt-1.5 text-[12px] leading-5 text-ink-soft">
+          {state.status === "upcoming"
+            ? `Minting is not open yet. The ${PHASE_LABELS[state.phase.kind]} phase is planned to start in ${countdown(state.phase.startsAt - now)}.`
+            : "Minting is not open yet. Check back soon."}
+        </p>
+      </Panel>
+    );
+  }
+
   if (state.status === "soldout" || state.status === "ended") {
     return (
       <Panel>

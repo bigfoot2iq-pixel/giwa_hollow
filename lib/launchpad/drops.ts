@@ -10,7 +10,16 @@ import { normalizeHttpUrl } from "./url.ts";
 
 export const DROPS_TABLE = "launchpad_collections";
 export const ALLOWLIST_TABLE = "launchpad_allowlist";
-export const DROPS_MIGRATION = "migrations/0002_launchpad_collections.sql";
+
+/** What the admin picks. Sold out is not here: the contract's supply decides it. */
+export const DROP_STATUSES = ["upcoming", "open"] as const;
+export type DropListing = (typeof DROP_STATUSES)[number];
+
+/** The tabs on /launchpad. */
+export type DropTab = DropListing | "soldout";
+
+export const dropTab = (status: DropListing, supply?: { totalMinted: bigint; maxSupply: bigint }): DropTab =>
+  supply && supply.totalMinted >= supply.maxSupply ? "soldout" : status;
 
 export interface LaunchpadDrop {
   id: string;
@@ -27,6 +36,7 @@ export interface LaunchpadDrop {
   discord_url: string | null;
   telegram_url: string | null;
   published: boolean;
+  status: DropListing;
   created_at: string;
   updated_at: string;
 }
@@ -94,6 +104,7 @@ export const updateDropSchema = fields
       .refine((value) => isAddress(value, { strict: false }), "That is not a contract address.")
       .transform((value) => value.toLowerCase()),
     published: z.boolean(),
+    status: z.enum(DROP_STATUSES),
   })
   .partial()
   .refine((value) => Object.values(value).some((entry) => entry !== undefined), "Nothing to update.");

@@ -107,7 +107,7 @@ npm run dev
 |---|---|
 | `/faucet` | Links to official GIWA + Nodit faucets, "add network" button, chain params |
 | `/trade` | Buy/sell ARIWA against the live AMM pool |
-| `/launchpad` | Every launchpad collection |
+| `/launchpad` | Launchpad collections in Upcoming, Open and Sold out tabs (status is set in `/admin`; sold out is read from the contract) |
 | `/launchpad/ariwa` | Mint ARIWA's own collection (holder-gated) |
 | `/launchpad/<slug>` | Mint page of a collection added from `/admin` |
 | `/create` | Community form to request a collection launch |

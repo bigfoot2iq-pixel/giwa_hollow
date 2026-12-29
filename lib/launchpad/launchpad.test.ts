@@ -4,7 +4,7 @@ import { concat, keccak256, type Address, type Hex } from "viem";
 import { createDbClient } from "../db/client.ts";
 import { testDatabase } from "../db/testing.ts";
 import { allowlistLeaf, buildAllowlist, decodeProof, encodeProof, parseWalletList } from "./allowlist.ts";
-import { createDropSchema, metadataBaseUri, normalizeArt, updateDropSchema } from "./drops.ts";
+import { createDropSchema, dropTab, metadataBaseUri, normalizeArt, updateDropSchema } from "./drops.ts";
 import { buildSchedule, dropState, toDropPhases, type PhaseForm, type ScheduleForm } from "./schedule.ts";
 
 const wallet = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
@@ -106,6 +106,13 @@ test("collections: input is normalised and unsafe links are refused", () => {
   assert.equal(metadataBaseUri("https://example.com/meta/"), null);
 });
 
+test("collections: the admin picks upcoming or open, and the supply decides sold out", () => {
+  assert.equal(updateDropSchema.safeParse({ status: "soldout" }).success, false);
+  assert.equal(dropTab("upcoming"), "upcoming");
+  assert.equal(dropTab("open", { totalMinted: 9n, maxSupply: 10n }), "open");
+  assert.equal(dropTab("upcoming", { totalMinted: 10n, maxSupply: 10n }), "soldout");
+});
+
 test("collections: stored in D1 with a unique page link; allowlist uploads can repeat", async () => {
   const db = createDbClient(testDatabase().d1);
   const row = createDropSchema.parse(DROP);
@@ -113,6 +120,9 @@ test("collections: stored in D1 with a unique page link; allowlist uploads can r
   assert.equal(error, null);
   assert.equal(data.published, true);
   assert.equal(data.contract_address, null);
+  assert.equal(data.status, "upcoming");
+  const opened = await db.from("launchpad_collections").update(updateDropSchema.parse({ status: "open" })).eq("id", data.id).select("*").single();
+  assert.equal(opened.data.status, "open");
   assert.equal((await db.from("launchpad_collections").insert(row).select("*").single()).error?.code, "23505");
 
   const { root, proofs } = buildAllowlist([wallet(1), wallet(2)]);

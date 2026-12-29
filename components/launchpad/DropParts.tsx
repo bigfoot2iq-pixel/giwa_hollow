@@ -5,17 +5,19 @@ import { TelegramLogo } from "@/components/layout/TelegramLink";
 import { XLogo } from "@/components/layout/XAccountLink";
 import { DiscordIcon } from "@/components/marketplace/CollectionHeader";
 import { safeLink } from "@/lib/marketplace/metadata";
-import type { LaunchpadDrop } from "@/lib/launchpad/drops";
+import type { DropListing, LaunchpadDrop } from "@/lib/launchpad/drops";
 import { PHASE_LABELS, type DropState } from "@/lib/launchpad/schedule";
 import { formatCount, type DropStatus } from "./launchpad-format";
 
-export function dropStatus(state: DropState | undefined, failed = false): DropStatus {
+/** The pill for a collection: sold out first, then the admin's status, then the schedule. */
+export function dropStatus(state: DropState | undefined, failed: boolean, listing: DropListing): DropStatus {
+  if (listing === "upcoming" && state?.status !== "soldout") return { label: "Upcoming", tone: "setup", detail: "" };
   if (!state) return { label: failed ? "Unavailable" : "Syncing", tone: failed ? "error" : "loading", detail: "" };
   switch (state.status) {
     case "live":
       return { label: `${PHASE_LABELS[state.phase.kind]} live`, tone: "live", detail: "" };
     case "upcoming":
-      return { label: "Upcoming", tone: "setup", detail: "" };
+      return { label: "Starts soon", tone: "setup", detail: "" };
     case "soldout":
       return { label: "Sold out", tone: "soldout", detail: "" };
     case "ended":
