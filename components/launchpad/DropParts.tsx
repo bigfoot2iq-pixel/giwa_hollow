@@ -30,8 +30,9 @@ export function MintProgress({ minted, supply }: { minted: bigint; supply: bigin
   return (
     <div>
       <div className="flex items-center justify-between font-mono text-[9.5px] text-ink-mute">
-        <span>Minted</span>
+        <span>Items minted</span>
         <span className="tabular text-ink">
+          <span className="mr-2 text-ink-mute">{Math.floor(percent)}%</span>
           {formatCount(minted)} / {formatCount(supply)}
         </span>
       </div>
@@ -68,7 +69,7 @@ export function DropLinks({ drop }: { drop: LaunchpadDrop }) {
       rel="noopener noreferrer"
       aria-label={`${drop.name} on ${link.label}`}
       title={link.label}
-      className="inline-flex size-9 items-center justify-center rounded-full border border-ink/10 bg-paper/60 text-ink-soft transition hover:border-iris/30 hover:bg-paper hover:text-iris"
+      className="inline-flex size-9 items-center justify-center rounded-full border border-ink/10 bg-paper/85 text-ink-soft transition hover:border-iris/30 hover:bg-paper hover:text-iris"
     >
       {link.icon}
     </a>

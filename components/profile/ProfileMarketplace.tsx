@@ -27,6 +27,7 @@ import { useMarketActivity } from "@/lib/marketplace/hooks/activity";
 import { marketStep, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import type { MarketCollection } from "@/lib/marketplace/types";
 import { NftEmpty } from "./AriwaNfts";
+import { LaunchpadNfts, useLaunchpadHoldings } from "./LaunchpadNfts";
 
 type Tab = "collected" | "listings" | "offers-made" | "offers-received" | "activity";
 
@@ -46,6 +47,8 @@ export function ProfileMarketplace({
   const { data: collections } = useMarketCollections();
   const [tab, setTab] = useState<Tab>("collected");
   const owned = useOwnedTokens(target, collections);
+  const launchpad = useLaunchpadHoldings(target, collections);
+  const itemCount = owned.data && owned.data.length + launchpad.reduce((sum, group) => sum + group.tokenIds.length, 0);
   const sellerListings = useSellerListings(target);
   const bidderOffers = useBidderOffers(target);
   // Offers received can fan out into one multicall per 100 held tokens plus
@@ -78,7 +81,7 @@ export function ProfileMarketplace({
 
         <div className="flex flex-wrap items-center gap-2">
           {[
-            { label: "Items", value: owned.data?.length },
+            { label: "Items", value: itemCount },
             { label: "Listed", value: activeListings.length },
             { label: "Offers", value: openOffers.length },
             {
@@ -128,7 +131,7 @@ export function ProfileMarketplace({
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "collected", label: "Collected", count: owned.data?.length },
+          { id: "collected", label: "Collected", count: itemCount },
           { id: "listings", label: "Listings", count: sellerListings.data?.length },
           { id: "offers-made", label: "Offers made", count: openOffers.length },
           {
@@ -142,16 +145,19 @@ export function ProfileMarketplace({
 
       <div className="mt-6">
         {tab === "collected" && (
-          <CollectedPanel
-            owned={owned.data}
-            isLoading={owned.isLoading}
-            isError={owned.isError}
-            collections={collections ?? []}
-            listings={activeListings}
-            isSelf={isSelf}
-            viewer={viewer}
-            empty={isSelf ? <NftEmpty /> : undefined}
-          />
+          <>
+            <CollectedPanel
+              owned={owned.data}
+              isLoading={owned.isLoading}
+              isError={owned.isError}
+              collections={collections ?? []}
+              listings={activeListings}
+              isSelf={isSelf}
+              viewer={viewer}
+              empty={launchpad.length ? <></> : isSelf ? <NftEmpty /> : undefined}
+            />
+            <LaunchpadNfts groups={launchpad} />
+          </>
         )}
         {tab === "listings" && (
           <ListingsPanel

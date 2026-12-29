@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { Loader2, Minus, Plus } from "lucide-react";
 import { useBalance, useReadContract } from "wagmi";
-import { zeroAddress, type Abi } from "viem";
+import { parseEventLogs, zeroAddress, type Abi, type Address, type Hash } from "viem";
 import type { UseQueryResult } from "@tanstack/react-query";
 import Link from "@/components/ui/link";
 import { FormError } from "@/components/marketplace/ui";
@@ -22,13 +22,14 @@ const MAX_PER_TRANSACTION = 20;
 
 /** The mint button for whichever phase the clock says is open. */
 export function DropMintPanel({
-  drop, info, state, now, allowlist,
+  drop, info, state, now, allowlist, onMinted,
 }: {
   drop: LaunchpadDrop;
   info: LaunchInfo;
   state: DropState;
   now: number;
   allowlist?: UseQueryResult<AllowlistEntry>;
+  onMinted: (mint: { wallet: Address; hash: Hash; tokenIds: bigint[] }) => void;
 }) {
   const flow = useTxFlow();
   const { openConnectModal } = useConnectModal();
@@ -151,8 +152,19 @@ export function DropMintPanel({
     ];
     setMintedHash(null);
     if (await flow.run(steps, { success: `Minted ${quantity} ${drop.name}.` })) {
-      setMintedHash(flow.getLastHash());
+      const hash = flow.getLastHash();
+      setMintedHash(hash);
       setWanted(1);
+      if (!hash) return;
+      try {
+        const { logs } = await client.waitForTransactionReceipt({ hash });
+        const tokenIds = parseEventLogs({ abi: LaunchpadCollectionABI, eventName: "Transfer", args: { to: wallet }, logs })
+          .filter((log) => log.address.toLowerCase() === contract.toLowerCase())
+          .map((log) => log.args.tokenId);
+        if (tokenIds.length) onMinted({ wallet, hash, tokenIds });
+      } catch {
+        // The mint itself is confirmed; the note under the button still says so.
+      }
     }
   }
 
@@ -173,23 +185,26 @@ export function DropMintPanel({
 
   return (
     <Panel>
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <p className="font-mono text-[9.5px] text-ink-mute">{label} price</p>
-          <p className="mt-1 font-header text-[26px] font-extrabold leading-none tracking-[-0.04em] text-ink">
-            {priceLabel(phase.price, info.paymentToken)}
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="font-mono text-[9.5px] text-ink-mute">Ends in</p>
-          <p className="tabular mt-1 text-[15px] font-semibold text-ink">{countdown(phase.endsAt - now)}</p>
-        </div>
+      <div className="flex items-center justify-between gap-3 border-b border-ink/[0.08] pb-4">
+        <p className="font-header text-lg font-extrabold tracking-[-0.03em] text-ink">{label}</p>
+        <p className="tabular text-[12px] text-ink-soft">
+          Ends in <span className="font-semibold text-ink">{countdown(phase.endsAt - now)}</span>
+        </p>
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <p className="text-[11.5px] text-ink-soft">
-          {wallet && phase.maxPerWallet ? `You minted ${used} of ${phase.maxPerWallet}` : "Quantity"}
-        </p>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="font-header text-[24px] font-extrabold leading-none tracking-[-0.04em] text-ink">
+            {priceLabel(phase.price, info.paymentToken)}
+          </p>
+          <p className="mt-2 text-[11.5px] text-ink-mute">
+            {phase.maxPerWallet
+              ? wallet
+                ? `You minted ${used} of ${phase.maxPerWallet}`
+                : `Limit ${formatCount(phase.maxPerWallet)} per wallet`
+              : "No wallet limit"}
+          </p>
+        </div>
         <div className="flex items-center gap-1 rounded-full border border-ink/10 bg-paper/60 p-1">
           <QuantityButton label="Mint one fewer" disabled={!canChoose || quantity <= 1} onClick={() => setWanted(quantity - 1)}>
             <Minus className="size-3.5" />

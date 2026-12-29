@@ -170,6 +170,9 @@ export function useTokenMeta(
     staleTime: Infinity,
     gcTime: 30 * 60_000,
     retry: 1,
+    // Right after a mint the RPC node or the IPFS gateway can still be behind:
+    // try a few more times instead of keeping an NFT without its picture.
+    refetchInterval: ({ state }) => (state.data && !state.data.tokenUri && state.dataUpdateCount < 5 ? 4_000 : false),
     queryFn: async (): Promise<TokenMeta> => {
       const c = collection!;
       const id = tokenId!;

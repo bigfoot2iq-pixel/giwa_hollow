@@ -1,19 +1,21 @@
 "use client";
 
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import { useAccount } from "wagmi";
+import type { Address, Hash } from "viem";
 import Link from "@/components/ui/link";
-import { EmptyState, NftImage, Skeleton } from "@/components/marketplace/ui";
-import { giwaSepolia } from "@/lib/contracts/config";
+import { EmptyState, Skeleton, Tabs } from "@/components/marketplace/ui";
 import type { LaunchpadDrop } from "@/lib/launchpad/drops";
-import { countdown, priceLabel, useAllowlist, useDrops, useLaunchInfo, useNow, type AllowlistEntry } from "@/lib/launchpad/hooks";
-import { PHASE_LABELS, PUBLIC_PHASE, dropState, toDropPhases, type DropPhase, type LaunchInfo } from "@/lib/launchpad/schedule";
-import { resolveMediaUrl } from "@/lib/marketplace/metadata";
-import { cn } from "@/lib/utils/cn";
-import { DropStatusPill } from "./DropStatusPill";
-import { DropLinks, MintProgress, dropStatus } from "./DropParts";
+import { dropCollection, useAllowlist, useDropActivity, useDrops, useLaunchInfo, useNow } from "@/lib/launchpad/hooks";
+import { dropState, toDropPhases } from "@/lib/launchpad/schedule";
+import { useOwnedTokens } from "@/lib/marketplace/hooks/tokens";
+import { DropHeader } from "./DropHeader";
+import { DropMints } from "./DropMints";
+import { MintProgress, dropStatus } from "./DropParts";
 import { DropMintPanel } from "./DropMintPanel";
-import { formatCount } from "./launchpad-format";
+import { DropArtwork, DropNftGrid, MintReveal } from "./DropNfts";
+import { DropSchedule } from "./DropSchedule";
 
 /** Keeps the counter moving, and picks up a schedule the owner changed. */
 const LIVE_REFRESH_MS = 6_000;
@@ -48,143 +50,141 @@ export function DropView({ slug }: { slug: string }) {
   );
 }
 
+type DropTabId = "mint" | "items" | "mine";
+const ITEMS_PAGE = 20;
+
 function Drop({ drop }: { drop: LaunchpadDrop }) {
   const { address } = useAccount();
   const { data: info, isError, refetch } = useLaunchInfo(drop.contract_address, LIVE_REFRESH_MS);
+  const activity = useDropActivity(drop.contract_address);
   const now = useNow();
   const state = info && dropState(info, now);
   const phases = info ? toDropPhases(info) : [];
   const allowlist = useAllowlist(phases, address);
-  const activeIndex = state && "phase" in state ? phases.findIndex((phase) => phase.kind === state.phase.kind) : -1;
-  const banner = resolveMediaUrl(drop.banner_url);
+  const phase = state && "phase" in state ? state.phase : undefined;
+  const activeIndex = phases.findIndex((entry) => entry.kind === phase?.kind);
+
+  const [tab, setTab] = useState<DropTabId>("mint");
+  const [itemCount, setItemCount] = useState(ITEMS_PAGE);
+  const collection = useMemo(() => dropCollection(drop), [drop]);
+  const [mints, setMints] = useState<{ wallet: Address; hash: Hash; tokenIds: bigint[] }[]>([]);
+  const [reveal, setReveal] = useState<(typeof mints)[number] | null>(null);
+  const holdings = useOwnedTokens(address, [collection]);
+  // The explorer needs a moment to index a mint, so add this visit's own.
+  const owned = [
+    ...new Set([
+      ...mints.filter((mint) => mint.wallet === address).flatMap((mint) => mint.tokenIds),
+      ...(holdings.data ?? []).map((token) => token.tokenId),
+    ]),
+  ].sort((a, b) => (a < b ? 1 : -1));
+  // Token ids count up from 1 in mint order: this is newest first.
+  const minted = Number(info?.totalMinted ?? 0n);
+  const latest = (count: number) => Array.from({ length: Math.min(count, minted) }, (_, i) => BigInt(minted - i));
 
   return (
     <section className="section-shell pb-20 pt-6">
-      <Link href="/launchpad" className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-mute transition hover:text-iris">
+      <Link href="/launchpad" className="mb-4 inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-mute transition hover:text-iris">
         <ArrowLeft className="size-3.5" /> All launches
       </Link>
+      <DropHeader
+        drop={drop}
+        info={info}
+        status={dropStatus(state, isError, drop.status)}
+        phase={phase ?? phases.at(-1)}
+        owners={activity.data?.owners}
+      />
 
-      {banner && <NftImage sources={[banner]} alt="" eager className="mt-4 aspect-[5/1] min-h-28 w-full rounded-[26px]" />}
+      <Tabs
+        className="mt-6"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "mint", label: "Mint" },
+          { id: "items", label: "Items", count: info ? minted : undefined },
+          { id: "mine", label: "Your items", count: address ? owned.length : undefined },
+        ]}
+      />
 
-      <div className="mt-4 grid items-start gap-5 lg:grid-cols-2">
-        <NftImage
-          sources={[resolveMediaUrl(drop.image_url)]}
-          alt={`${drop.name} artwork`}
-          eager
-          className="aspect-square w-full rounded-[30px] border border-ink/[0.08] lg:sticky lg:top-[100px]"
-        />
-
-        <div className="space-y-4">
-          <div className="ui-container rounded-[30px] p-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-header text-[28px] font-extrabold leading-none tracking-[-0.045em] text-ink">{drop.name}</h1>
-              <DropStatusPill status={dropStatus(state, isError, drop.status)} />
-            </div>
-            <p className="mt-3 whitespace-pre-line text-[12.5px] leading-6 text-ink-soft">{drop.description}</p>
-            <div className="mt-4 flex flex-wrap gap-1.5">
-              <DropLinks drop={drop} />
-              <a
-                href={`${giwaSepolia.blockExplorers.default.url}/address/${drop.contract_address}`}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="View contract on GIWA Explorer"
-                title="View contract on GIWA Explorer"
-                className="inline-flex size-9 items-center justify-center rounded-full border border-ink/10 bg-paper/60 text-ink-soft transition hover:border-iris/30 hover:bg-paper hover:text-iris"
-              >
-                <ArrowUpRight className="size-3.5" />
-              </a>
-            </div>
-            {info && (
-              <div className="mt-5">
-                <MintProgress minted={info.totalMinted} supply={info.maxSupply} />
-              </div>
-            )}
-          </div>
-
-          {info && state ? (
-            <>
-              <DropMintPanel
-                drop={drop}
-                info={info}
-                state={state}
-                now={now}
-                allowlist={activeIndex === -1 ? undefined : allowlist[activeIndex]}
-              />
-              <ol className="space-y-2.5" aria-label="Mint phases">
-                {phases.map((phase, index) => (
-                  <PhaseRow
-                    key={phase.kind}
-                    phase={phase}
+      {tab === "mint" && (
+        <>
+          <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8">
+            <DropArtwork drop={drop} collection={collection} latest={latest(3)} />
+            <div className="space-y-6">
+              <h2 className="font-header text-[26px] font-extrabold tracking-[-0.04em] text-ink">Mint {drop.name}</h2>
+              {info && state ? (
+                <>
+                  <MintProgress minted={info.totalMinted} supply={info.maxSupply} />
+                  <DropMintPanel
+                    drop={drop}
+                    info={info}
+                    state={state}
+                    now={now}
+                    allowlist={activeIndex === -1 ? undefined : allowlist[activeIndex]}
+                    onMinted={(mint) => {
+                      setMints((current) => [...current, mint]);
+                      setReveal(mint);
+                    }}
+                  />
+                  <DropSchedule
+                    phases={phases}
                     info={info}
                     now={now}
-                    current={drop.status !== "upcoming" && state.status === "live" && index === activeIndex}
-                    entry={allowlist[index].data}
+                    open={drop.status !== "upcoming" && state.status === "live"}
+                    entries={allowlist.map((entry) => entry.data)}
                   />
-                ))}
-              </ol>
-              <p className="text-[10.5px] text-ink-mute">Times are in your time zone. Each phase starts the moment the one before it ends.</p>
+                </>
+              ) : isError ? (
+                <EmptyState
+                  title="The contract could not be read"
+                  body="GIWA did not answer. Your wallet is not affected."
+                  action={<button type="button" onClick={() => void refetch()} className="btn-ink h-11 px-5 text-[11px]">Try again</button>}
+                />
+              ) : (
+                <Skeleton className="h-64 rounded-[30px]" />
+              )}
+            </div>
+          </div>
+          <DropMints mints={activity.data?.mints.slice(0, 10) ?? []} viewer={address} />
+          <section className="mt-12 max-w-3xl">
+            <h3 className="font-header text-[16px] font-extrabold tracking-[-0.02em] text-ink">About {drop.name}</h3>
+            <p className="mt-3 whitespace-pre-line text-[13px] leading-7 text-ink-soft">{drop.description}</p>
+          </section>
+        </>
+      )}
+
+      {tab === "items" && (
+        <div className="mt-6">
+          {minted > 0 ? (
+            <>
+              <DropNftGrid collection={collection} tokenIds={latest(itemCount)} />
+              {itemCount < minted && (
+                <button type="button" onClick={() => setItemCount(itemCount + ITEMS_PAGE)} className="btn-soft mx-auto mt-6 flex h-11 px-6 text-[11px]">
+                  Show more
+                </button>
+              )}
             </>
-          ) : isError ? (
-            <EmptyState
-              title="The contract could not be read"
-              body="GIWA did not answer. Your wallet is not affected."
-              action={<button type="button" onClick={() => void refetch()} className="btn-ink h-11 px-5 text-[11px]">Try again</button>}
-            />
           ) : (
-            <Skeleton className="h-64 rounded-[30px]" />
+            <EmptyState title="Nothing minted yet" body="NFTs appear here as soon as they are minted." />
           )}
         </div>
-      </div>
+      )}
+
+      {tab === "mine" && (
+        <div className="mt-6">
+          {owned.length > 0 ? (
+            <DropNftGrid collection={collection} tokenIds={owned} />
+          ) : (
+            <EmptyState
+              title={address ? "You have none yet" : "Connect your wallet"}
+              body={address ? `Mint a ${drop.name} NFT and it shows up here.` : `Your ${drop.name} NFTs show up here.`}
+            />
+          )}
+        </div>
+      )}
+
+      {reveal && (
+        <MintReveal collection={collection} tokenIds={reveal.tokenIds} hash={reveal.hash} onClose={() => setReveal(null)} />
+      )}
     </section>
-  );
-}
-
-const time = (unix: number) =>
-  new Date(unix * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-function PhaseRow({
-  phase, info, now, current, entry,
-}: {
-  phase: DropPhase;
-  info: LaunchInfo;
-  now: number;
-  current: boolean;
-  entry?: AllowlistEntry;
-}) {
-  const ended = now >= phase.endsAt;
-  return (
-    <li
-      className={cn(
-        "rounded-2xl border px-4 py-3.5",
-        current ? "border-iris/35 bg-iris/[0.05]" : "border-ink/[0.08] bg-paper/50",
-        ended && "opacity-60",
-      )}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] font-semibold text-ink">{PHASE_LABELS[phase.kind]}</p>
-        <p className="tabular font-mono text-[10px] text-ink-mute">
-          {ended
-            ? "Ended"
-            : now < phase.startsAt
-              ? `Starts in ${countdown(phase.startsAt - now)}`
-              : `Ends in ${countdown(phase.endsAt - now)}`}
-        </p>
-      </div>
-      <p className="mt-1 text-[11.5px] text-ink-soft">
-        {priceLabel(phase.price, info.paymentToken)} · {phase.maxPerWallet ? `${formatCount(phase.maxPerWallet)} per wallet` : "No wallet limit"}
-      </p>
-      <p className="mt-1 text-[11px] text-ink-mute">
-        {time(phase.startsAt)} – {time(phase.endsAt)}
-      </p>
-      {phase.kind === PUBLIC_PHASE ? (
-        <p className="mt-1.5 text-[11px] text-ink-mute">Open to everyone</p>
-      ) : (
-        entry && (
-          <p className={cn("mt-1.5 text-[11px] font-semibold", entry.listed ? "text-success-ink" : "text-ink-mute")}>
-            {entry.listed ? "Your wallet is on this list" : "Your wallet is not on this list"}
-          </p>
-        )
-      )}
-    </li>
   );
 }

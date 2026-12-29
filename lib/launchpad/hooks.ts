@@ -7,6 +7,8 @@ import { zeroAddress, type Address, type Hex } from "viem";
 import { contracts, giwaSepolia } from "@/lib/contracts/config";
 import { LaunchpadCollectionABI } from "@/lib/contracts/LaunchpadCollectionABI";
 import { formatAmount } from "@/lib/marketplace/format";
+import { EXPLORER_URL } from "@/lib/marketplace/config";
+import type { MarketCollection } from "@/lib/marketplace/types";
 import type { LaunchpadDrop } from "./drops";
 import type { DropPhase, LaunchInfo } from "./schedule";
 
@@ -30,7 +32,22 @@ export function useDrops() {
     queryKey: ["launchpad", "collections"],
     queryFn: () => getJson<{ collections: LaunchpadDrop[] }>("/api/launchpad/collections").then((body) => body.collections),
     staleTime: 30_000,
+    // Someone waiting for a mint sees it open without reloading.
+    refetchInterval: 30_000,
   });
+}
+
+/** A deployed collection in the shape the marketplace's token hooks read. */
+export function dropCollection(drop: LaunchpadDrop): MarketCollection {
+  return {
+    address: drop.contract_address!,
+    enabled: true,
+    royaltyBps: 0,
+    royaltyReceiver: zeroAddress,
+    addedAt: 0,
+    slug: drop.slug,
+    meta: { name: drop.name, slug: drop.slug, image: drop.image_url, startTokenId: 1 },
+  };
 }
 
 /** Supply, price and schedule, straight from the collection's contract. */
@@ -43,6 +60,74 @@ export function useLaunchInfo(address: Address | null | undefined, refetchInterv
     query: { enabled: Boolean(address), refetchInterval },
   });
   return { ...query, data: query.data as LaunchInfo | undefined };
+}
+
+export interface MintEvent {
+  minter: Address;
+  hash: Hex;
+  quantity: number;
+  /** Unix seconds. */
+  timestamp: number;
+}
+
+interface ExplorerTransfer {
+  from?: { hash?: string };
+  to?: { hash?: string };
+  timestamp?: string;
+  transaction_hash?: string;
+  token?: { holders_count?: string | null };
+}
+
+/**
+ * Counts the explorer's holder list, because its cached `holders_count` can be
+ * wrong during a mint. Undefined when the list is longer than one page.
+ */
+async function fetchHolders(address: Address): Promise<number | undefined> {
+  try {
+    const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${address}/holders`, { signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) return undefined;
+    const page = (await response.json()) as { items?: unknown[]; next_page_params?: unknown };
+    return page.items && !page.next_page_params ? page.items.length : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Recent mints and the owner count, from one page of the explorer's transfers. */
+export function useDropActivity(address: Address | null | undefined) {
+  return useQuery({
+    // "readContract" keys refresh after the visitor's own transactions.
+    queryKey: ["readContract", "launchpad-activity", address],
+    enabled: Boolean(address),
+    refetchInterval: 20_000,
+    queryFn: async () => {
+      const [response, holders] = await Promise.all([
+        fetch(`${EXPLORER_URL}/api/v2/tokens/${address}/transfers`, { signal: AbortSignal.timeout(12_000) }),
+        fetchHolders(address!),
+      ]);
+      // Not indexed yet: a new contract without a mint.
+      if (response.status === 404) return { mints: [], owners: undefined };
+      if (!response.ok) throw new Error(`Explorer ${response.status}`);
+      const items = ((await response.json()) as { items?: ExplorerTransfer[] }).items ?? [];
+      const mints = new Map<string, MintEvent>();
+      for (const item of items) {
+        if (item.from?.hash !== zeroAddress || !item.to?.hash || !item.transaction_hash || !item.timestamp) continue;
+        const key = `${item.transaction_hash}-${item.to.hash}`;
+        const mint = mints.get(key);
+        if (mint) mint.quantity += 1;
+        else {
+          mints.set(key, {
+            minter: item.to.hash as Address,
+            hash: item.transaction_hash as Hex,
+            quantity: 1,
+            timestamp: Math.floor(Date.parse(item.timestamp) / 1000),
+          });
+        }
+      }
+      const owners = holders ?? Number(items[0]?.token?.holders_count ?? NaN);
+      return { mints: [...mints.values()], owners: Number.isFinite(owners) ? owners : undefined };
+    },
+  });
 }
 
 export interface AllowlistEntry {
