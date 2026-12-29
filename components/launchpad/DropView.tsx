@@ -10,8 +10,9 @@ import type { LaunchpadDrop } from "@/lib/launchpad/drops";
 import { dropCollection, useAllowlist, useDropActivity, useDrops, useLaunchInfo, useNow } from "@/lib/launchpad/hooks";
 import { dropState, toDropPhases } from "@/lib/launchpad/schedule";
 import { useOwnedTokens } from "@/lib/marketplace/hooks/tokens";
+import { DropActivity } from "./DropActivity";
 import { DropHeader } from "./DropHeader";
-import { DropMints } from "./DropMints";
+import { DropHolders } from "./DropHolders";
 import { MintProgress, dropStatus } from "./DropParts";
 import { DropMintPanel } from "./DropMintPanel";
 import { DropArtwork, DropNftGrid, MintReveal } from "./DropNfts";
@@ -50,7 +51,7 @@ export function DropView({ slug }: { slug: string }) {
   );
 }
 
-type DropTabId = "mint" | "items" | "mine";
+type DropTabId = "mint" | "items" | "activity" | "holders" | "mine";
 const ITEMS_PAGE = 20;
 
 function Drop({ drop }: { drop: LaunchpadDrop }) {
@@ -101,6 +102,8 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
         tabs={[
           { id: "mint", label: "Mint" },
           { id: "items", label: "Items", count: info ? minted : undefined },
+          { id: "activity", label: "Activity" },
+          { id: "holders", label: "Holders", count: activity.data?.owners },
           { id: "mine", label: "Your items", count: address ? owned.length : undefined },
         ]}
       />
@@ -144,7 +147,6 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
               )}
             </div>
           </div>
-          <DropMints mints={activity.data?.mints.slice(0, 10) ?? []} viewer={address} />
           <section className="mt-12 max-w-3xl">
             <h3 className="font-header text-[16px] font-extrabold tracking-[-0.02em] text-ink">About {drop.name}</h3>
             <p className="mt-3 whitespace-pre-line text-[13px] leading-7 text-ink-soft">{drop.description}</p>
@@ -166,6 +168,30 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
           ) : (
             <EmptyState title="Nothing minted yet" body="NFTs appear here as soon as they are minted." />
           )}
+        </div>
+      )}
+
+      {tab === "activity" && (
+        <div className="mt-6">
+          <DropActivity
+            collection={collection}
+            transfers={activity.data?.transfers}
+            isError={activity.isError}
+            viewer={address}
+          />
+        </div>
+      )}
+
+      {tab === "holders" && (
+        <div className="mt-6">
+          <DropHolders
+            address={collection.address}
+            holders={activity.data?.holders}
+            owners={activity.data?.owners}
+            minted={minted}
+            isLoading={activity.isLoading}
+            viewer={address}
+          />
         </div>
       )}
 

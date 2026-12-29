@@ -62,12 +62,25 @@ export function useLaunchInfo(address: Address | null | undefined, refetchInterv
   return { ...query, data: query.data as LaunchInfo | undefined };
 }
 
-export interface MintEvent {
-  minter: Address;
+export interface TokenTransfer {
+  /** The zero address for a mint. */
+  from: Address;
+  to: Address;
+  tokenId: bigint;
   hash: Hex;
-  quantity: number;
+  logIndex: number;
   /** Unix seconds. */
   timestamp: number;
+}
+
+export interface TokenHolder {
+  address: Address;
+  count: number;
+}
+
+interface ExplorerPage<T> {
+  items?: T[];
+  next_page_params?: unknown;
 }
 
 interface ExplorerTransfer {
@@ -75,25 +88,25 @@ interface ExplorerTransfer {
   to?: { hash?: string };
   timestamp?: string;
   transaction_hash?: string;
+  log_index?: number;
   token?: { holders_count?: string | null };
+  total?: { token_id?: string | null };
 }
 
-/**
- * Counts the explorer's holder list, because its cached `holders_count` can be
- * wrong during a mint. Undefined when the list is longer than one page.
- */
-async function fetchHolders(address: Address): Promise<number | undefined> {
-  try {
-    const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${address}/holders`, { signal: AbortSignal.timeout(12_000) });
-    if (!response.ok) return undefined;
-    const page = (await response.json()) as { items?: unknown[]; next_page_params?: unknown };
-    return page.items && !page.next_page_params ? page.items.length : undefined;
-  } catch {
-    return undefined;
-  }
+interface ExplorerHolder {
+  address?: { hash?: string };
+  value?: string;
 }
 
-/** Recent mints and the owner count, from one page of the explorer's transfers. */
+async function explorerPage<T>(address: Address, list: "transfers" | "holders"): Promise<ExplorerPage<T>> {
+  const response = await fetch(`${EXPLORER_URL}/api/v2/tokens/${address}/${list}`, { signal: AbortSignal.timeout(12_000) });
+  // Not indexed yet: a new contract without a mint.
+  if (response.status === 404) return {};
+  if (!response.ok) throw new Error(`Explorer ${response.status}`);
+  return (await response.json()) as ExplorerPage<T>;
+}
+
+/** The latest transfers and the largest holders, one explorer page of each. */
 export function useDropActivity(address: Address | null | undefined) {
   return useQuery({
     // "readContract" keys refresh after the visitor's own transactions.
@@ -101,31 +114,32 @@ export function useDropActivity(address: Address | null | undefined) {
     enabled: Boolean(address),
     refetchInterval: 20_000,
     queryFn: async () => {
-      const [response, holders] = await Promise.all([
-        fetch(`${EXPLORER_URL}/api/v2/tokens/${address}/transfers`, { signal: AbortSignal.timeout(12_000) }),
-        fetchHolders(address!),
+      const [transferPage, holderPage] = await Promise.all([
+        explorerPage<ExplorerTransfer>(address!, "transfers"),
+        // The rest of the page works without the holder list.
+        explorerPage<ExplorerHolder>(address!, "holders").catch(() => undefined),
       ]);
-      // Not indexed yet: a new contract without a mint.
-      if (response.status === 404) return { mints: [], owners: undefined };
-      if (!response.ok) throw new Error(`Explorer ${response.status}`);
-      const items = ((await response.json()) as { items?: ExplorerTransfer[] }).items ?? [];
-      const mints = new Map<string, MintEvent>();
-      for (const item of items) {
-        if (item.from?.hash !== zeroAddress || !item.to?.hash || !item.transaction_hash || !item.timestamp) continue;
-        const key = `${item.transaction_hash}-${item.to.hash}`;
-        const mint = mints.get(key);
-        if (mint) mint.quantity += 1;
-        else {
-          mints.set(key, {
-            minter: item.to.hash as Address,
-            hash: item.transaction_hash as Hex,
-            quantity: 1,
-            timestamp: Math.floor(Date.parse(item.timestamp) / 1000),
-          });
-        }
-      }
-      const owners = holders ?? Number(items[0]?.token?.holders_count ?? NaN);
-      return { mints: [...mints.values()], owners: Number.isFinite(owners) ? owners : undefined };
+      const items = transferPage.items ?? [];
+      const transfers = items.flatMap((item): TokenTransfer[] => {
+        const tokenId = item.total?.token_id;
+        if (!item.from?.hash || !item.to?.hash || !item.transaction_hash || !item.timestamp || !tokenId) return [];
+        return [{
+          from: item.from.hash as Address,
+          to: item.to.hash as Address,
+          tokenId: BigInt(tokenId),
+          hash: item.transaction_hash as Hex,
+          logIndex: item.log_index ?? 0,
+          timestamp: Math.floor(Date.parse(item.timestamp) / 1000),
+        }];
+      });
+      const holders = holderPage && (holderPage.items ?? []).flatMap((item): TokenHolder[] =>
+        item.address?.hash ? [{ address: item.address.hash as Address, count: Number(item.value ?? 0) }] : [],
+      );
+      // The explorer's cached `holders_count` can be wrong during a mint, so
+      // it only stands in when the holder list is missing or incomplete.
+      const complete = holders?.length && !holderPage?.next_page_params;
+      const owners = complete ? holders.length : Number(items[0]?.token?.holders_count ?? NaN);
+      return { transfers, holders, owners: Number.isFinite(owners) ? owners : undefined };
     },
   });
 }

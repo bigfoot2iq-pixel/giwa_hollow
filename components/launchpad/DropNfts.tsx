@@ -12,7 +12,7 @@ import { resolveMediaUrl } from "@/lib/marketplace/metadata";
 import type { MarketCollection } from "@/lib/marketplace/types";
 import { cn } from "@/lib/utils/cn";
 
-function useDropNft(collection: MarketCollection, tokenId: bigint) {
+export function useDropNft(collection: MarketCollection, tokenId: bigint) {
   const { meta, isLoading } = useTokenMeta(collection, tokenId);
   return {
     meta,
@@ -88,7 +88,7 @@ export function DropNftGrid({ collection, tokenIds }: { collection: MarketCollec
   );
 }
 
-function NftViewer({ collection, tokenId, onClose }: { collection: MarketCollection; tokenId: bigint; onClose: () => void }) {
+export function NftViewer({ collection, tokenId, onClose }: { collection: MarketCollection; tokenId: bigint; onClose: () => void }) {
   const { meta, name, image } = useDropNft(collection, tokenId);
   return (
     <Modal open onClose={onClose} eyebrow={collection.meta.name} title={name}>
