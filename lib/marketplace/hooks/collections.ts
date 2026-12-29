@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { usePublicClient, useReadContracts } from "wagmi";
 import { getAddress, type Address, type PublicClient } from "viem";
@@ -16,7 +16,7 @@ import {
 } from "../config";
 import { parseCollectionMetadata } from "../metadata";
 import { useCachedValue, writeCache } from "../persistence";
-import { fromSnapshot, marketFor } from "./snapshot";
+import { fromSnapshot, marketFor, pollDirect, pollEvery } from "./snapshot";
 import type { CurrencyInfo, MarketCollection } from "../types";
 
 const MARKET = MARKETPLACE_ADDRESS as Address;
@@ -97,7 +97,7 @@ export function marketCollectionsQueryOptions(client: PublicClient | undefined) 
     queryKey: ["market", "collections"],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client),
     staleTime: 60_000,
-    refetchInterval: 120_000,
+    refetchInterval: pollEvery(120_000, 120_000),
     queryFn: async () => {
       const collections = await fromSnapshot(snapshotCollections, () => fetchMarketCollections(client!));
       writeCache(COLLECTIONS_CACHE, collections);
@@ -141,7 +141,9 @@ export function useMarketSettings() {
       { address: MARKET, abi: AriwaMarketplaceABI, functionName: "paused" },
       { address: MARKET, abi: AriwaMarketplaceABI, functionName: "getCurrencies" },
     ],
-    query: { enabled: IS_MARKETPLACE_CONFIGURED, staleTime: 60_000, refetchInterval: 120_000 },
+    // Fees and currencies change a few times a year; the admin's own changes
+    // refresh them at once (useTxFlow).
+    query: { enabled: IS_MARKETPLACE_CONFIGURED, staleTime: 5 * 60_000, refetchInterval: 10 * 60_000 },
   });
   const data = result.data as
     | readonly [number, Address, Address, boolean, readonly Address[]]
@@ -256,7 +258,7 @@ export function useAriwaEthRate() {
         functionName: "getPoolState",
       },
     ],
-    query: { enabled: IS_SWAP_POOL_CONFIGURED, staleTime: 60_000, refetchInterval: 60_000 },
+    query: { enabled: IS_SWAP_POOL_CONFIGURED, staleTime: 60_000, refetchInterval: pollDirect(60_000) },
   });
   const state = result.data?.[0]?.result as readonly [bigint, bigint, bigint, bigint] | undefined;
   const live = state && state[1] > 0n ? (state[0] * 10n ** 18n) / state[1] : undefined;
@@ -286,15 +288,43 @@ export function toEthValue(price: bigint, currency: Address, ethPerAriwa: bigint
   return undefined;
 }
 
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** One timer per interval, however many rows show a relative time. */
+function createClock(intervalMs: number) {
+  let now = nowSeconds();
+  let timer: number | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    read() {
+      // Nobody was listening, so nothing kept it up to date.
+      if (listeners.size === 0 && nowSeconds() - now >= intervalMs / 1000) now = nowSeconds();
+      return now;
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      timer ??= window.setInterval(() => {
+        now = nowSeconds();
+        listeners.forEach((notify) => notify());
+      }, intervalMs);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size > 0) return;
+        window.clearInterval(timer);
+        timer = undefined;
+      };
+    },
+  };
+}
+
+const clocks = new Map<number, ReturnType<typeof createClock>>();
+
 /**
  * Current time in seconds, refreshed on an interval. Rendering with a clock
- * read from state keeps components pure (expiry labels, "expired" badges).
+ * read from a store keeps components pure (expiry labels, "expired" badges).
  */
 export function useNow(intervalMs = 30_000) {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), intervalMs);
-    return () => window.clearInterval(id);
-  }, [intervalMs]);
-  return now;
+  let clock = clocks.get(intervalMs);
+  if (!clock) clocks.set(intervalMs, (clock = createClock(intervalMs)));
+  return useSyncExternalStore(clock.subscribe, clock.read, clock.read);
 }

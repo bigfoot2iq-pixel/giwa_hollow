@@ -6,9 +6,9 @@ import {
   MARKETPLACE_POINTS_MIGRATION,
   POINT_SCOPES,
   POINT_SCOPES_TABLE,
-  scopeUpdateSchema,
   type PointScope,
 } from "@/lib/marketplace/points";
+import { scopeUpdateSchema } from "@/lib/marketplace/points-schemas";
 import { scopeFromRow } from "@/lib/marketplace/points-server";
 
 export const dynamic = "force-dynamic";

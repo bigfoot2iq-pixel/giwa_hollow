@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { memo, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/ui/link";
 import type { Address } from "viem";
@@ -850,7 +850,7 @@ function trendTime(seconds: number, withDate: boolean) {
  * the shape reads even for small collections. The newest slice is in full
  * iris; hovering a slice names its time range and volume.
  */
-function TrendBars({
+const TrendBars = memo(function TrendBars({
   values,
   trendWindow,
   periodLabel,
@@ -899,7 +899,7 @@ function TrendBars({
       })}
     </svg>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /* Grid                                                                       */

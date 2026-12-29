@@ -1,5 +1,5 @@
 /**
- * Marketplace points: shared types, validation and scoring helpers.
+ * Marketplace points: shared types and scoring helpers.
  *
  * Points are wallet credits earned from marketplace activity. The ARIWA
  * collection and ARIWA token trades share the `ariwa` scope with its own
@@ -7,9 +7,9 @@
  * `other` scope. A single on-chain event belongs to exactly one scope and is
  * recorded once under its log key (tx hash + log index).
  *
- * Pure apart from zod so the node test runner can load it directly.
+ * Pure, and free of zod, which is most of the weight of a page that only shows
+ * points: request validation lives in points-schemas.ts.
  */
-import { z } from "zod";
 import type { PointsIngestEvent } from "./snapshot.ts";
 
 export const MARKETPLACE_POINTS_MIGRATION =
@@ -200,26 +200,8 @@ export interface PointLeaderboardResponse {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Validation                                                                 */
+/* Scoring                                                                    */
 /* -------------------------------------------------------------------------- */
-
-const windowHoursSchema = z
-  .number()
-  .int("Use whole hours")
-  .min(POINT_WINDOW_HOURS_MIN, `At least ${POINT_WINDOW_HOURS_MIN} hour`)
-  .max(POINT_WINDOW_HOURS_MAX, `At most ${POINT_WINDOW_HOURS_MAX} hours`);
-
-export const scopeUpdateSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    windowHours: windowHoursSchema.optional(),
-  })
-  .refine(
-    (data) => data.enabled !== undefined || data.windowHours !== undefined,
-    { message: "Nothing to update" },
-  );
-
-export type ScopeUpdateInput = z.output<typeof scopeUpdateSchema>;
 
 /** ARIWA token rules belong to the ARIWA pool only. */
 export function isPointActivityAllowedForScope(
@@ -229,41 +211,6 @@ export function isPointActivityAllowedForScope(
   if (activity === "token_buy" || activity === "token_sell") return scope === "ariwa";
   return true;
 }
-
-export const ruleCreateSchema = z
-  .object({
-    scope: z.enum(POINT_SCOPES),
-    activity: z.enum(POINT_ACTIVITIES),
-    points: z.number().int().min(1, "At least 1 point").max(1_000_000, "At most 1,000,000 points"),
-    enabled: z.boolean().optional(),
-  })
-  .superRefine((data, ctx) => {
-    if (!isPointActivityAllowedForScope(data.scope, data.activity)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["activity"],
-        message: "ARIWA token rules can only belong to the ARIWA pool.",
-      });
-    }
-  });
-
-export type RuleCreateInput = z.output<typeof ruleCreateSchema>;
-
-export const ruleUpdateSchema = z
-  .object({
-    points: z.number().int().min(1, "At least 1 point").max(1_000_000, "At most 1,000,000 points").optional(),
-    enabled: z.boolean().optional(),
-  })
-  .refine(
-    (data) => data.points !== undefined || data.enabled !== undefined,
-    { message: "Nothing to update" },
-  );
-
-export type RuleUpdateInput = z.output<typeof ruleUpdateSchema>;
-
-/* -------------------------------------------------------------------------- */
-/* Scoring                                                                    */
-/* -------------------------------------------------------------------------- */
 
 /** Unique ledger key for one activity side of a chain log. */
 export function pointEventKey(txHash: string, logIndex: number, activity: PointActivity): string {

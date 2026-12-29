@@ -25,10 +25,12 @@ export const MAX_PLACEHOLDER_AGE_MS = 60 * 60_000;
 /** In-memory fallback for browsers where localStorage throws. */
 const memory = new Map<string, string>();
 
-/** Parsed snapshots, keyed by codec + storage key, so getSnapshot returns one reference. */
-const snapshots = new Map<string, { raw: string | null; entry: CachedEntry<unknown> | null }>();
-
-const listeners = new Set<() => void>();
+/**
+ * Entries already read or written, keyed by codec + storage key. An order book
+ * is hundreds of KB of text, so it is read from localStorage and parsed at most
+ * once per page load instead of on every render.
+ */
+const entries = new Map<string, CachedEntry<unknown> | null>();
 
 function storage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -65,14 +67,20 @@ export function readCache<T>(
   maxAgeMs = Number.POSITIVE_INFINITY,
   codec: CacheCodec = JSON_CODEC,
 ): CachedEntry<T> | null {
-  const entry = parse(rawValue(key), codec) as CachedEntry<T> | null;
+  const id = `${codec.id}:${key}`;
+  let entry = entries.get(id) as CachedEntry<T> | null | undefined;
+  if (entry === undefined) {
+    entry = parse(rawValue(key), codec) as CachedEntry<T> | null;
+    if (typeof window !== "undefined") entries.set(id, entry);
+  }
   if (!entry) return null;
   return Date.now() - entry.savedAt <= maxAgeMs ? entry : null;
 }
 
 export function writeCache<T>(key: string, data: T, codec: CacheCodec = JSON_CODEC): void {
   if (typeof window === "undefined") return;
-  const raw = codec.stringify({ data, savedAt: Date.now() } satisfies CachedEntry<T>);
+  const entry = { data, savedAt: Date.now() } satisfies CachedEntry<T>;
+  const raw = codec.stringify(entry);
   const store = storage();
   let saved = false;
   if (store) {
@@ -84,34 +92,19 @@ export function writeCache<T>(key: string, data: T, codec: CacheCodec = JSON_COD
     }
   }
   if (!saved) memory.set(key, raw);
-  snapshots.delete(`${codec.id}:${key}`);
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-function snapshot<T>(key: string, maxAgeMs: number, codec: CacheCodec): CachedEntry<T> | null {
-  const snapshotKey = `${codec.id}:${key}`;
-  const raw = rawValue(key);
-  let hit = snapshots.get(snapshotKey);
-  if (!hit || hit.raw !== raw) {
-    hit = { raw, entry: parse(raw, codec) };
-    snapshots.set(snapshotKey, hit);
-  }
-  const entry = hit.entry as CachedEntry<T> | null;
-  if (!entry) return null;
-  return Date.now() - entry.savedAt <= maxAgeMs ? entry : null;
+  entries.set(`${codec.id}:${key}`, entry);
 }
 
 /**
+ * Nothing to subscribe to: a cached value only stands in until the live one
+ * arrives through React Query, which does its own re-rendering.
+ */
+const subscribe = () => () => {};
+
+/**
  * The cached value for `key`, or null. Hydration-safe: the server and the first
- * client render see null (matching the prerendered HTML), then the store
- * publishes the value as soon as React subscribes.
+ * client render see null (matching the prerendered HTML), then React reads the
+ * stored value right after hydration.
  */
 export function useCachedValue<T>(
   key: string,
@@ -120,7 +113,7 @@ export function useCachedValue<T>(
 ): CachedEntry<T> | null {
   return useSyncExternalStore(
     subscribe,
-    () => snapshot<T>(key, maxAgeMs, codec),
+    () => readCache<T>(key, maxAgeMs, codec),
     () => null,
   );
 }

@@ -34,13 +34,20 @@ import {
   useMarketCollections,
   useNow,
 } from "@/lib/marketplace/hooks/collections";
-import { useCollectionListings, useCollectionOrderSummary } from "@/lib/marketplace/hooks/orders";
+import {
+  useCollectionListings,
+  useCollectionOrderSummary,
+  useCollectionsOrderSummaries,
+  type CollectionOrderSummary,
+} from "@/lib/marketplace/hooks/orders";
+import { useNearViewport } from "@/lib/marketplace/hooks/near";
 import {
   manifestTokenMeta,
   useCollectionManifest,
   useCollectionStats,
   useCollectionsStats,
   useTokenMeta,
+  type CollectionStats,
 } from "@/lib/marketplace/hooks/tokens";
 import { MARKET_FEED_SIZE, useActivityFeed, useMarketSales } from "@/lib/marketplace/hooks/activity";
 import { fetchActivityFeed, fetchMarketSales } from "@/lib/marketplace/activity";
@@ -191,6 +198,8 @@ function FeaturedCard({ collection }: { collection: MarketCollection }) {
         collection={collection}
         manifest={manifest.data}
         className="h-[420px] transition duration-700 group-hover:scale-[1.02]"
+        // 3:1 art cropped to a 420px tall card.
+        sizes="1260px"
         imageClassName={COLLECTION_BANNER_OVERRIDES[collection.slug] ? "object-right" : undefined}
       />
       <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8">
@@ -278,9 +287,11 @@ function TopCollections({ collections, isLoading }: { collections?: MarketCollec
     setSort((s) => (s.column === column ? { column, dir: s.dir === "desc" ? "asc" : "desc" } : { column, dir: "desc" }));
 
   const enabled = useMemo(() => (collections ?? []).filter((c) => c.enabled), [collections]);
-  const { accepted } = useCurrencies();
-  // Same key as each row's useCollectionStats, so both read one cached query.
+  const { registry, accepted } = useCurrencies();
+  // Read here for every row at once; the featured card shares the cached queries.
   const stats = useCollectionsStats(enabled, accepted.map((c) => c.address));
+  const orders = useCollectionsOrderSummaries(enabled.map((c) => c.address));
+  const rowData = new Map(enabled.map((c, i) => [c.address, { orders: orders[i], stats: stats[i]?.data }]));
   const totalVolumes = new Map<string, { value: bigint | undefined; isLoading: boolean }>();
   enabled.forEach((c, i) => {
     const query = stats[i];
@@ -359,6 +370,9 @@ function TopCollections({ collections, isLoading }: { collections?: MarketCollec
                 <CollectionRow
                   key={collection.address}
                   collection={collection}
+                  orders={rowData.get(collection.address)!.orders}
+                  stats={rowData.get(collection.address)!.stats}
+                  registry={registry}
                   rank={index + 1}
                   dayVolume={dayVolumes.get(collection.address.toLowerCase()) ?? 0n}
                   dayVolumeLoading={activity.isLoading}
@@ -414,6 +428,9 @@ function SortableHeader({
 
 function CollectionRow({
   collection,
+  orders,
+  stats,
+  registry,
   rank,
   dayVolume,
   dayVolumeLoading,
@@ -421,16 +438,16 @@ function CollectionRow({
   totalVolumeLoading,
 }: {
   collection: MarketCollection;
+  orders: CollectionOrderSummary;
+  stats: CollectionStats | undefined;
+  registry: ReturnType<typeof useCurrencies>["registry"];
   rank: number;
   dayVolume: DayVolume;
   dayVolumeLoading: boolean;
   totalVolume: bigint | undefined;
   totalVolumeLoading: boolean;
 }) {
-  const { registry, accepted } = useCurrencies();
-  const orders = useCollectionOrderSummary(collection.address);
-  const stats = useCollectionStats(collection, accepted.map((c) => c.address));
-  const supply = stats.data?.supply;
+  const supply = stats?.supply;
   const eth = currencyOf(registry, NATIVE_CURRENCY);
 
   return (
@@ -472,12 +489,12 @@ function CollectionRow({
       <td className="px-3 py-3 text-ink-soft">
         {totalVolumeLoading ? <Skeleton className="h-4 w-14" /> : totalVolume === undefined ? "—" : <PriceTag amount={totalVolume} currency={eth} />}
       </td>
-      <td className="px-3 py-3 tabular-nums text-ink-soft">{formatCount(stats.data?.sales)}</td>
+      <td className="px-3 py-3 tabular-nums text-ink-soft">{formatCount(stats?.sales)}</td>
       <td className="px-3 py-3 tabular-nums text-ink-soft">
         {formatCount(orders.listed)}
         {supply ? <span className="ml-1 text-[10.5px] text-ink-mute">({((orders.listed / supply) * 100).toFixed(1)}%)</span> : null}
       </td>
-      <td className="px-5 py-3 text-right tabular-nums text-ink-soft">{formatCount(stats.data?.owners)}</td>
+      <td className="px-5 py-3 text-right tabular-nums text-ink-soft">{formatCount(stats?.owners)}</td>
     </tr>
   );
 }
@@ -485,14 +502,20 @@ function CollectionRow({
 function FreshListings({ collection }: { collection: MarketCollection }) {
   const { address } = useAccount();
   const { registry } = useCurrencies();
+  // A whole order book, for a section below the fold: read it on approach.
+  const { ref, near } = useNearViewport("200px 0px");
   const manifest = useCollectionManifest(collection);
-  const listings = useCollectionListings(collection.address);
-  const fresh = [...listings.listings].sort((a, b) => b.createdAt - a.createdAt).slice(0, 10);
+  const listings = useCollectionListings(collection.address, { enabled: near });
+  const loading = !near || listings.isLoading;
+  const fresh = useMemo(
+    () => [...listings.listings].sort((a, b) => b.createdAt - a.createdAt).slice(0, 10),
+    [listings.listings],
+  );
 
-  if (!listings.isLoading && fresh.length === 0) return null;
+  if (!loading && fresh.length === 0) return null;
 
   return (
-    <section>
+    <section ref={ref}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">Just listed</p>
@@ -503,7 +526,7 @@ function FreshListings({ collection }: { collection: MarketCollection }) {
         </Link>
       </div>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {listings.isLoading || (collection.meta.manifest && manifest.isLoading)
+        {(loading && fresh.length === 0) || (collection.meta.manifest && manifest.isLoading)
           ? Array.from({ length: 5 }).map((_, i) => <NftCardSkeleton key={i} />)
           : fresh.map((listing) => (
               <NftCard

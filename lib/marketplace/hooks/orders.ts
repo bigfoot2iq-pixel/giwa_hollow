@@ -183,24 +183,21 @@ export function useCollectionListings(
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
   const cached = useCachedValue<ListingsCache>(LISTINGS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
-  const query = useQuery(
+  // Not the whole result: React Query returns a new object on every render, so
+  // memoizing on it would redo all of this, and every card, each time.
+  const { data, isLoading, isError } = useQuery(
     collectionListingsQuery(client, collection, cachedListings(cached?.data, collection), options),
   );
 
-  return useMemo(() => {
-    const all = (query.data ?? []) as MarketListing[];
+  const book = useMemo(() => {
+    const all = data ?? [];
     const valid = all.filter((listing) => listing.valid);
     const byToken = new Map<string, MarketListing>();
     for (const listing of valid) byToken.set(listing.tokenId.toString(), listing);
-    return {
-      ...query,
-      all,
-      listings: valid,
-      byToken,
-      ...summarizeListings(valid, ethPerAriwa),
-      ethPerAriwa,
-    };
-  }, [query, ethPerAriwa]);
+    return { listings: valid, byToken };
+  }, [data]);
+  const summary = useMemo(() => summarizeListings(book.listings, ethPerAriwa), [book, ethPerAriwa]);
+  return { ...book, ...summary, ethPerAriwa, isLoading, isError };
 }
 
 /** A seller's listings (including stale ones, flagged by `valid`). */
@@ -221,13 +218,18 @@ export function useSellerListings(
   });
 }
 
-/** Active listing of one token (or null). */
-export function useTokenListing(collection: Address | undefined, tokenId: bigint | undefined) {
+/**
+ * Active listing of one token (or null). `buying` re-reads it often, to notice
+ * a sale to somebody else while the checkout is open. A listing's price never
+ * changes: editing one replaces it.
+ */
+export function useTokenListing(collection: Address | undefined, tokenId: bigint | undefined, buying = false) {
   const client = usePublicClient();
   return useQuery({
     queryKey: ["market", "listings", "token", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: buying ? ORDER_REFRESH_MS : directPoll,
+    refetchOnWindowFocus: true,
     staleTime: 10_000,
     queryFn: async () => {
       const id = (await client!.readContract({
@@ -279,13 +281,16 @@ export function useCollectionOffers(collection: Address | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
   const cached = useCachedValue<OffersCache>(OFFERS_CACHE, ORDER_CACHE_MAX_AGE_MS, BIGINT_CODEC);
-  const query = useQuery(
+  const { data, isLoading, isError } = useQuery(
     collectionOffersQuery(client, collection, cachedOffers(cached?.data, collection)),
   );
-  return useMemo(() => {
-    const offers = sortOffers((query.data ?? []).filter((offer) => offer.valid), ethPerAriwa);
-    return { ...query, offers, best: offers[0] };
-  }, [query, ethPerAriwa]);
+  const offers = useOpenOffers(data, ethPerAriwa);
+  return { offers, best: offers[0] as MarketOffer | undefined, isLoading, isError };
+}
+
+/** The offers that can be accepted, best first. */
+function useOpenOffers(data: MarketOffer[] | undefined, ethPerAriwa: bigint | undefined) {
+  return useMemo(() => sortOffers((data ?? []).filter((offer) => offer.valid), ethPerAriwa), [data, ethPerAriwa]);
 }
 
 export interface CollectionOrderSummary {
@@ -368,10 +373,11 @@ export function useCollectionOrderSummary(collection: Address): CollectionOrderS
 export function useTokenOffers(collection: Address | undefined, tokenId: bigint | undefined) {
   const client = usePublicClient();
   const ethPerAriwa = useAriwaEthRate();
-  const query = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["market", "offers", "token", collection?.toLowerCase(), tokenId?.toString()],
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && tokenId !== undefined,
-    refetchInterval: ORDER_REFRESH_MS,
+    refetchInterval: directPoll,
+    refetchOnWindowFocus: true,
     staleTime: 10_000,
     queryFn: async () => {
       const [ids, rows, valid] = (await client!.readContract({
@@ -383,10 +389,8 @@ export function useTokenOffers(collection: Address | undefined, tokenId: bigint 
       return ids.map((id, index) => toOffer(id, rows[index], valid[index]));
     },
   });
-  return useMemo(() => {
-    const offers = sortOffers((query.data ?? []).filter((offer) => offer.valid), ethPerAriwa);
-    return { ...query, offers, best: offers[0] };
-  }, [query, ethPerAriwa]);
+  const offers = useOpenOffers(data, ethPerAriwa);
+  return { offers, best: offers[0] as MarketOffer | undefined, isLoading, isError };
 }
 
 /** Offers an account has made (open ones, including expired-but-unrefunded). */

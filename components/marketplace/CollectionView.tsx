@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "@/components/ui/link";
 import { useAccount } from "wagmi";
@@ -43,16 +43,22 @@ import {
 } from "@/lib/marketplace/hooks/tokens";
 import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import { useGridColumnCount, useProgressiveReveal } from "@/lib/marketplace/hooks/reveal";
-import { matchesTraits, type TraitSelection } from "@/lib/marketplace/manifest";
+import { manifestName, manifestRank, matchesTraits, type TraitSelection } from "@/lib/marketplace/manifest";
 import { useCart } from "@/lib/marketplace/cart";
 import type { MarketCollection, MarketListing, MarketOffer, TokenMeta } from "@/lib/marketplace/types";
-import { MarketActivity } from "./ActivityTable";
 import { CollectionHeader } from "./CollectionHeader";
-import { AcceptOfferDialog, CheckoutDialog, ItemImage, OfferDialog, PickTile, toDialogItem, type DialogItem } from "./dialogs";
+import { ItemImage, PickTile, toDialogItem, type DialogItem } from "./dialog-item";
+import {
+  AcceptOfferDialog,
+  CheckoutDialog,
+  MarketActivity,
+  OfferDialog,
+  YourItemsPanel,
+  preloadDialogs,
+} from "./lazy";
 import { NftCard, NftCardSkeleton } from "./NftCard";
 import { PointsReward } from "./PointsReward";
 import { AddressLink, EmptyState, Modal, Pagination, PriceTag, Tabs } from "./ui";
-import { YourItemsPanel } from "./YourItems";
 
 type Tab = "items" | "mine" | "offers" | "activity";
 type Sort = "price-asc" | "price-desc" | "recent" | "rarity" | "id";
@@ -154,7 +160,7 @@ function CollectionScreen({ collection, collections }: { collection: MarketColle
         ethPerAriwa={listings.ethPerAriwa}
         actions={
           <>
-            <button type="button" onClick={() => setOfferOpen(true)} className="btn-soft h-11! px-4! text-[12px]!" disabled={!collection.enabled}>
+            <button type="button" onPointerEnter={preloadDialogs} onClick={() => setOfferOpen(true)} className="btn-soft h-11! px-4! text-[12px]!" disabled={!collection.enabled}>
               <HandCoins className="size-4" />
               Make collection offer
             </button>
@@ -318,8 +324,8 @@ function ItemsPanel({
   const activeTraitCount = Object.values(traits).reduce((n, set) => n + set.size, 0);
 
   const results = useMemo(() => {
-    const ids = effectiveStatus === "listed" ? listings.map((l) => l.tokenId) : tokenIds.data ?? [];
-    const unique = effectiveStatus === "listed" ? [...new Set(ids.map(String))].map((s) => BigInt(s)) : ids;
+    // `byToken` holds each listed token once.
+    const ids = effectiveStatus === "listed" ? [...byToken.values()].map((l) => l.tokenId) : tokenIds.data ?? [];
 
     const valueOf = (listing: MarketListing | undefined) => {
       if (!listing) return undefined;
@@ -327,7 +333,7 @@ function ItemsPanel({
       return sameAddress(listing.currency, currency) ? listing.price : undefined;
     };
 
-    let list = unique.filter((id) => {
+    const list = ids.filter((id) => {
       const listing = byToken.get(id.toString());
       if (currency !== "any" && effectiveStatus === "listed" && (!listing || !sameAddress(listing.currency, currency))) return false;
       if ((min !== null || max !== null) && effectiveStatus === "listed") {
@@ -338,43 +344,34 @@ function ItemsPanel({
       }
       if (manifest && activeTraitCount > 0 && !matchesTraits(manifest, id, traits)) return false;
       if (query) {
-        const name = manifest ? manifestTokenMeta(collection, manifest, id)?.name?.toLowerCase() ?? "" : "";
+        const name = manifest ? (manifestName(manifest, id) ?? `${collection.meta.name} #${id}`).toLowerCase() : "";
         if (!id.toString().startsWith(query) && !name.includes(query)) return false;
       }
       return true;
     });
 
-    const rank = (id: bigint) => (manifest ? manifestTokenMeta(collection, manifest, id)?.rank ?? Infinity : Infinity);
-    const cmpId = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
-    const priced = (id: bigint) => toEthValue(byToken.get(id.toString())?.price ?? 0n, byToken.get(id.toString())?.currency ?? NATIVE_CURRENCY, ethPerAriwa);
-
-    list = [...list].sort((a, b) => {
-      const la = byToken.get(a.toString());
-      const lb = byToken.get(b.toString());
-      switch (sort) {
-        case "price-asc":
-        case "price-desc": {
-          if (la && !lb) return -1;
-          if (!la && lb) return 1;
-          if (!la || !lb) return cmpId(a, b);
-          const va = priced(a) ?? 0n;
-          const vb = priced(b) ?? 0n;
-          if (va === vb) return cmpId(a, b);
-          return sort === "price-asc" ? (va < vb ? -1 : 1) : va > vb ? -1 : 1;
-        }
-        case "recent":
-          if (la && !lb) return -1;
-          if (!la && lb) return 1;
-          if (la && lb && la.createdAt !== lb.createdAt) return lb.createdAt - la.createdAt;
-          return cmpId(a, b);
-        case "rarity":
-          return rank(a) - rank(b) || cmpId(a, b);
-        default:
-          return cmpId(a, b);
-      }
+    // Work out what the order depends on once per item, not once per comparison.
+    const byPrice = sort === "price-asc" || sort === "price-desc";
+    const rows = list.map((id) => {
+      const listing = byToken.get(id.toString());
+      return {
+        id,
+        listing,
+        value: listing && byPrice ? toEthValue(listing.price, listing.currency, ethPerAriwa) ?? 0n : 0n,
+        rank: manifest && sort === "rarity" ? manifestRank(manifest, id) ?? Infinity : Infinity,
+      };
     });
-    return list;
-  }, [effectiveStatus, listings, tokenIds.data, byToken, currency, min, max, manifest, activeTraitCount, traits, query, sort, ethPerAriwa, collection]);
+    rows.sort((a, b) => {
+      const byId = a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      if (sort === "rarity") return a.rank === b.rank ? byId : a.rank - b.rank;
+      if (sort === "id") return byId;
+      if (!a.listing || !b.listing) return a.listing ? -1 : b.listing ? 1 : byId;
+      if (sort === "recent") return b.listing.createdAt - a.listing.createdAt || byId;
+      if (a.value === b.value) return byId;
+      return a.value < b.value === (sort === "price-asc") ? -1 : 1;
+    });
+    return rows.map((row) => row.id);
+  }, [effectiveStatus, tokenIds.data, byToken, currency, min, max, manifest, activeTraitCount, traits, query, sort, ethPerAriwa, collection]);
 
   // Reset paging when the result set changes shape.
   const resultKey = `${effectiveStatus}|${currency}|${minInput}|${maxInput}|${query}|${sort}|${activeTraitCount}|${JSON.stringify(Object.entries(traits).map(([k, v]) => [k, [...v]]))}`;
@@ -465,11 +462,12 @@ function ItemsPanel({
     />
   );
 
-  const onBuy = (listing: MarketListing, meta: TokenMeta | null) =>
-    setBuying({
-      listing,
-      item: toDialogItem(collection, listing.tokenId, meta),
-    });
+  // Stable, so memoized cards skip renders that do not concern them.
+  const onBuy = useCallback(
+    (listing: MarketListing, meta: TokenMeta | null) =>
+      setBuying({ listing, item: toDialogItem(collection, listing.tokenId, meta) }),
+    [collection],
+  );
 
   return (
     <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">

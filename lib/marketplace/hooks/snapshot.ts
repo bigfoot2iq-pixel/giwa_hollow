@@ -1,8 +1,9 @@
 "use client";
 
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { idle } from "../idle";
 import { useCachedValue, writeCache } from "../persistence";
-import { TICK_SECONDS, type MarketSnapshot } from "../snapshot";
+import { type MarketSnapshot } from "../snapshot";
 import {
   SNAPSHOTS_ENABLED,
   SnapshotUnavailable,
@@ -22,15 +23,20 @@ const FALLBACK_POLL_MS = 60_000 + Math.random() * 30_000;
 /**
  * A query's poll interval: `legacy` with snapshots off, `snapshot` with them
  * on, and a slow one while a snapshot outage has everybody on the chain
- * (`slowdown` stretches it further for expensive reads).
+ * (`slowdown` stretches it further for expensive reads). With snapshots on, a
+ * tab nobody is using polls less.
  */
 export function pollEvery(legacy: number, snapshot: number, slowdown = 1): number | (() => number) {
   if (!SNAPSHOTS_ENABLED) return legacy;
-  return () => (snapshots.isDegraded() ? Math.max(snapshot, FALLBACK_POLL_MS * slowdown) : snapshot);
+  return () => idle.interval(snapshots.isDegraded() ? Math.max(snapshot, FALLBACK_POLL_MS * slowdown) : snapshot);
 }
 
 /** Poll interval for data only the chain has (a wallet's own rows). */
-export const pollDirect = (legacy: number) => (SNAPSHOTS_ENABLED ? Math.max(legacy, 60_000) : legacy);
+export const pollDirect = (legacy: number): number | (() => number) =>
+  SNAPSHOTS_ENABLED ? () => idle.interval(Math.max(legacy, 60_000)) : legacy;
+
+/** How often market.json and what comes from it are read. */
+export const MARKET_POLL_MS = 30_000;
 
 /**
  * Read from the snapshots, or from the chain when they are off, unavailable,
@@ -57,7 +63,7 @@ export async function marketFor(address?: string): Promise<MarketSnapshot | unde
 export const marketSnapshotQuery = queryOptions({
   queryKey: ["market", "snapshot"],
   enabled: SNAPSHOTS_ENABLED,
-  refetchInterval: TICK_SECONDS * 1000,
+  refetchInterval: pollEvery(MARKET_POLL_MS, MARKET_POLL_MS),
   staleTime: 10_000,
   queryFn: async (): Promise<MarketSnapshot | null> => {
     try {

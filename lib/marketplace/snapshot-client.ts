@@ -38,8 +38,11 @@ const MEDIA_BASE = (process.env.NEXT_PUBLIC_MEDIA_URL || "").replace(/\/+$/, "")
 export const SNAPSHOTS_ENABLED =
   process.env.NEXT_PUBLIC_MARKET_SNAPSHOTS === "1" && MEDIA_BASE !== "";
 
-/** Several hooks read one file: answers this recent are shared, not refetched. */
-const REUSE_MS = 15_000;
+/**
+ * Several hooks read one file: answers this recent are shared, not refetched.
+ * Just under the 30 s the hooks poll at, so their timers cost one request.
+ */
+const REUSE_MS = 25_000;
 const TIMEOUT_MS = 8_000;
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
@@ -182,6 +185,8 @@ export interface SnapshotClientOptions {
 
 interface Slot {
   value?: unknown;
+  /** The version `value` was parsed from. */
+  etag?: string | null;
   loadedAt: number;
   inflight?: Promise<unknown>;
   failures: number;
@@ -226,8 +231,18 @@ export function createSnapshotClient(options: SnapshotClientOptions) {
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         if (!response.ok) throw new SnapshotUnavailable(`${key}: HTTP ${response.status}`);
-        const value = parse(await response.json());
+        const etag = response.headers.get("etag");
+        let value: T;
+        if (etag && etag === slot.etag && slot.value !== undefined) {
+          // Unchanged: keep the parsed copy. The same reference also tells the
+          // hooks that there is nothing to convert, compare or render again.
+          value = slot.value as T;
+          void response.body?.cancel().catch(() => undefined);
+        } else {
+          value = parse(await response.json());
+        }
         slot.value = value;
+        slot.etag = etag;
         slot.loadedAt = now();
         slot.failures = 0;
         slot.retryAt = 0;
@@ -377,12 +392,40 @@ export function receiptScope(logs: readonly { address: string; topics: readonly 
 
 const seconds = () => Math.floor(Date.now() / 1000);
 
-/** Rows still open at `now`; the file may be older than an expiry. */
+interface OpenRows {
+  collection: string;
+  /** The result holds from when it was made until its first row expires. */
+  from: number;
+  until: number;
+  out: unknown[];
+}
+const openRows = new WeakMap<readonly unknown[], OpenRows>();
+
+/**
+ * Convert the rows still open at `now`; the file may be older than an expiry.
+ * The same file gives the same array back until a row expires, so polling an
+ * unchanged book of a thousand orders does no work.
+ */
+function convertOpen<Row, Order extends { expiry: number }>(
+  collection: string,
+  list: readonly Row[],
+  now: number,
+  convert: (row: Row) => Order,
+): Order[] {
+  const known = openRows.get(list);
+  if (known && known.collection === collection && now >= known.from && now < known.until) return known.out as Order[];
+  const out = list.map(convert).filter((order) => order.expiry > now);
+  const until = out.reduce((first, order) => Math.min(first, order.expiry), Infinity);
+  openRows.set(list, { collection, from: now, until, out });
+  return out;
+}
+
 export function listingsFromRows(collection: string, list: readonly ListingRow[], now = seconds()): MarketListing[] {
-  const out: MarketListing[] = [];
-  for (const [id, tokenId, seller, currency, price, createdAt, expiry] of list) {
-    if (expiry <= now) continue;
-    out.push({
+  return convertOpen(
+    collection,
+    list,
+    now,
+    ([id, tokenId, seller, currency, price, createdAt, expiry]): MarketListing => ({
       id: BigInt(id),
       tokenId: BigInt(tokenId),
       seller: seller as Address,
@@ -393,16 +436,16 @@ export function listingsFromRows(collection: string, list: readonly ListingRow[]
       collection: collection as Address,
       active: true,
       valid: true,
-    });
-  }
-  return out;
+    }),
+  );
 }
 
 export function offersFromRows(collection: string, list: readonly OfferRow[], now = seconds()): MarketOffer[] {
-  const out: MarketOffer[] = [];
-  for (const [id, bidder, currency, price, quantity, createdAt, expiry] of list) {
-    if (expiry <= now) continue;
-    out.push({
+  return convertOpen(
+    collection,
+    list,
+    now,
+    ([id, bidder, currency, price, quantity, createdAt, expiry]): MarketOffer => ({
       id: BigInt(id),
       bidder: bidder as Address,
       currency: currency as Address,
@@ -415,14 +458,17 @@ export function offersFromRows(collection: string, list: readonly OfferRow[], no
       isCollectionOffer: true,
       active: true,
       valid: true,
-    });
-  }
-  return out;
+    }),
+  );
 }
 
+const convertedActivity = new WeakMap<readonly SnapshotActivity[], ActivityItem[]>();
+
 export function activityFromSnapshot(list: readonly SnapshotActivity[]): ActivityItem[] {
+  const known = convertedActivity.get(list);
+  if (known) return known;
   const big = (value: string | null | undefined) => (value === undefined || value === null ? undefined : BigInt(value));
-  return list.map((row) => ({
+  const out = list.map((row): ActivityItem => ({
     key: `${row.tx}:${row.logIndex}`,
     kind: row.kind,
     collection: row.collection as Address,
@@ -439,6 +485,8 @@ export function activityFromSnapshot(list: readonly SnapshotActivity[]): Activit
     logIndex: row.logIndex,
     timestamp: row.time,
   }));
+  convertedActivity.set(list, out);
+  return out;
 }
 
 /** A sale, or several folded into one bucket (`count`, with the summed price). */
@@ -471,6 +519,16 @@ function bucketsToSales(buckets: readonly SalesBucket[], size: number, generated
  * before that, split on a 15-minute boundary so no sale counts twice.
  */
 export function salesFromSnapshot(snapshot: SalesSnapshot, lookbackSeconds: number | null): MarketSale[] {
+  let byLookback = convertedSales.get(snapshot);
+  if (!byLookback) convertedSales.set(snapshot, (byLookback = new Map()));
+  let sales = byLookback.get(lookbackSeconds);
+  if (!sales) byLookback.set(lookbackSeconds, (sales = convertSales(snapshot, lookbackSeconds)));
+  return sales;
+}
+
+const convertedSales = new WeakMap<SalesSnapshot, Map<number | null, MarketSale[]>>();
+
+function convertSales(snapshot: SalesSnapshot, lookbackSeconds: number | null): MarketSale[] {
   const { tiers, generatedAt } = snapshot;
   let out: MarketSale[];
   if (lookbackSeconds === null) {

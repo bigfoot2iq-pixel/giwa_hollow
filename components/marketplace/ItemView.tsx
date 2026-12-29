@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "@/components/ui/link";
 import { useAccount, useReadContract } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
@@ -57,18 +57,20 @@ import {
 } from "@/lib/marketplace/hooks/tokens";
 import { useTokenHistory } from "@/lib/marketplace/hooks/activity";
 import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks/flow";
+import { useNearViewport } from "@/lib/marketplace/hooks/near";
+import { pollDirect } from "@/lib/marketplace/hooks/snapshot";
 import { useCart } from "@/lib/marketplace/cart";
 import type { ActivityItem, CurrencyInfo, MarketCollection, MarketOffer } from "@/lib/marketplace/types";
 import { ActivityTable } from "./ActivityTable";
+import { toDialogItem, type DialogItem } from "./dialog-item";
 import {
   AcceptOfferDialog,
   CheckoutDialog,
   ListDialog,
   OfferDialog,
   TransferDialog,
-  toDialogItem,
-  type DialogItem,
-} from "./dialogs";
+  preloadDialogs,
+} from "./lazy";
 import { NftCard } from "./NftCard";
 import { PointsReward } from "./PointsReward";
 import { AddressLink, CopyButton, EmptyState, NftImage, PriceTag, Skeleton, Tabs, VerifiedBadge } from "./ui";
@@ -113,7 +115,8 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
   const manifestQuery = useCollectionManifest(collection);
   const { meta, isLoading: metaLoading } = useTokenMeta(collection, tokenId, manifestQuery.data, manifestQuery.isError);
   const owner = useTokenOwner(collection.address, tokenId);
-  const listingQuery = useTokenListing(collection.address, tokenId);
+  const [dialog, setDialog] = useState<null | "buy" | "list" | "offer" | "transfer">(null);
+  const listingQuery = useTokenListing(collection.address, tokenId, dialog === "buy");
   const tokenOffers = useTokenOffers(collection.address, tokenId);
   const collectionOffers = useCollectionOffers(collection.address);
   const history = useTokenHistory(collection.address, tokenId);
@@ -122,45 +125,22 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
     abi: AriwaMarketplaceABI,
     functionName: "lastSale",
     args: [collection.address, tokenId],
-    query: { refetchInterval: 30_000 },
+    query: { refetchInterval: pollDirect(30_000) },
   });
   const flow = useTxFlow();
   const syncing = useMarketSyncing();
   const now = useNow();
   const toggleCart = useCart((s) => s.toggle);
 
-  const [dialog, setDialog] = useState<null | "buy" | "list" | "offer" | "transfer">(null);
   const [accepting, setAccepting] = useState<MarketOffer | null>(null);
   const [tab, setTab] = useState<"activity" | "offers">("activity");
-  const [nearCollection, setNearCollection] = useState(false);
-  const moreSentinelRef = useRef<HTMLDivElement>(null);
+  const { ref: moreSentinelRef, near: nearCollection } = useNearViewport();
   // The whole collection's listing book is only needed for "More from" and
   // dialog floor hints; for busy collections it can be a big read, so wait
   // until the bottom of the item page approaches or a dialog asks for it.
   const collectionListings = useCollectionListings(collection.address, {
     enabled: nearCollection || tab === "offers" || dialog === "list" || dialog === "offer",
   });
-
-  useEffect(() => {
-    if (nearCollection) return;
-    const el = moreSentinelRef.current;
-    if (!el) return;
-    if (typeof IntersectionObserver === "undefined") {
-      const timer = window.setTimeout(() => setNearCollection(true), 0);
-      return () => window.clearTimeout(timer);
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setNearCollection(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "700px 0px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [nearCollection]);
 
   const ownerAddress = owner.data ?? undefined;
   const isOwner = sameAddress(ownerAddress, address);
@@ -226,7 +206,7 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
         {/* Left: art + traits + details */}
         <div className="min-w-0 space-y-6">
           <div className="art-frame">
-            <NftImage sources={[meta?.image, meta?.thumbnail]} alt={name} className="aspect-square" eager loading={metaLoading} />
+            <NftImage sources={[meta?.image, meta?.thumbnail]} alt={name} className="aspect-square" eager resized loading={metaLoading} />
             <div className="absolute right-3 top-3 z-10 flex gap-1.5">
               <button type="button" onClick={share} aria-label="Copy link" title="Copy link" className="flex size-9 items-center justify-center rounded-full border border-white/25 bg-[#1d1826]/45 text-white backdrop-blur-md transition hover:bg-[#1d1826]/65">
                 <Share2 className="size-4" />
@@ -365,7 +345,7 @@ function ItemScreen({ collection, tokenId }: { collection: MarketCollection; tok
                 </p>
               )}
 
-              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row" onPointerEnter={preloadDialogs} onFocus={preloadDialogs}>
                 {isOwner ? (
                   <>
                     <button type="button" onClick={() => setDialog("list")} disabled={!collection.enabled || syncing} className="btn-iris h-12! flex-1">

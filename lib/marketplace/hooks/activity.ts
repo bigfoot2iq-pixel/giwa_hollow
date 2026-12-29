@@ -12,7 +12,19 @@ import { deserializeSales, salesCacheKey, serializeSales, type CachedSale } from
 import { SALES_INTERVAL_SECONDS } from "../snapshot";
 import { activityFromSnapshot, pins, salesFromSnapshot, snapshots, type MarketSale } from "../snapshot-client";
 import type { ActivityItem } from "../types";
-import { fromSnapshot, marketFor, pollDirect, pollEvery } from "./snapshot";
+import { MARKET_POLL_MS, fromSnapshot, marketFor, pollDirect, pollEvery } from "./snapshot";
+
+/** What each sales cache holds, so an unchanged minute does not rewrite it. */
+const storedSales = new Map<string, { items: MarketSale[]; at: number }>();
+/** Rewritten anyway after this long: placeholders expire by age. */
+const SALES_CACHE_REFRESH_MS = 10 * 60_000;
+
+function storeSales(cacheKey: string, items: MarketSale[]): void {
+  const stored = storedSales.get(cacheKey);
+  if (stored?.items === items && Date.now() - stored.at < SALES_CACHE_REFRESH_MS) return;
+  storedSales.set(cacheKey, { items, at: Date.now() });
+  writeCache(cacheKey, serializeSales(items));
+}
 
 export function useMarketActivity(filter: {
   collection?: Address;
@@ -123,7 +135,7 @@ export function marketSalesQueryOptions(client: PublicClient | undefined, lookba
         async () => salesFromSnapshot(await snapshots.sales(), lookbackSeconds),
         () => fetchMarketSales(client, lookbackSeconds),
       );
-      writeCache(cacheKey, serializeSales(items));
+      storeSales(cacheKey, items);
       return items;
     },
   });
@@ -132,10 +144,12 @@ export function marketSalesQueryOptions(client: PublicClient | undefined, lookba
 export function useMarketSales(lookbackSeconds: number | null) {
   const client = usePublicClient();
   const cached = useCachedValue<CachedSale[]>(salesCacheKey(lookbackSeconds));
+  // One reference per cached entry: the ranking tables are memoized on it.
+  const placeholder = useMemo(() => (cached ? deserializeSales(cached.data) : undefined), [cached]);
   return useQuery({
     ...marketSalesQueryOptions(client, lookbackSeconds),
     // Instant paint on repeat visits; the query still revalidates immediately.
-    placeholderData: cached ? deserializeSales(cached.data) : undefined,
+    placeholderData: placeholder,
   });
 }
 
@@ -146,7 +160,7 @@ export function activityFeedQueryOptions(client: PublicClient | undefined, feedS
   return queryOptions({
     queryKey: ["market", "activity", "feed", feedSize],
     enabled: IS_MARKETPLACE_CONFIGURED,
-    refetchInterval: pollEvery(30_000, 20_000),
+    refetchInterval: pollEvery(30_000, MARKET_POLL_MS),
     refetchOnWindowFocus: true,
     staleTime: 15_000,
     queryFn: () =>

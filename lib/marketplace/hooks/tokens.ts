@@ -75,13 +75,26 @@ export function thumbnailFor(collection: MarketCollection, tokenId: bigint): str
   return collection.meta.thumbnail ? resolveMediaUrl(fillTemplate(collection.meta.thumbnail, tokenId)) : undefined;
 }
 
-/** Token metadata from the manifest alone (no network), or null without one. */
+const manifestMetas = new WeakMap<MarketCollection, { manifest: CollectionManifest; byToken: Map<bigint, TokenMeta> }>();
+
+/**
+ * Token metadata from the manifest alone (no network), or null without one.
+ * Returns one object per token, so memoized cards do not render again for it.
+ */
 export function manifestTokenMeta(
   collection: MarketCollection,
   manifest: CollectionManifest | undefined,
   tokenId: bigint,
 ): TokenMeta | null {
   if (!manifest) return null;
+  let known = manifestMetas.get(collection);
+  if (known?.manifest !== manifest) manifestMetas.set(collection, (known = { manifest, byToken: new Map() }));
+  let meta = known.byToken.get(tokenId);
+  if (!meta) known.byToken.set(tokenId, (meta = buildManifestMeta(collection, manifest, tokenId)));
+  return meta;
+}
+
+function buildManifestMeta(collection: MarketCollection, manifest: CollectionManifest, tokenId: bigint): TokenMeta {
   const image = manifestImage(manifest, tokenId);
   return {
     collection: collection.address,
@@ -215,7 +228,8 @@ export function useTokenOwner(collection: Address | undefined, tokenId: bigint |
   return useQuery({
     queryKey: ["market", "owner", collection?.toLowerCase(), tokenId?.toString()],
     enabled: Boolean(client && collection) && tokenId !== undefined,
-    refetchInterval: 20_000,
+    refetchInterval: pollDirect(20_000),
+    refetchOnWindowFocus: true,
     staleTime: 10_000,
     queryFn: async () => {
       try {
@@ -630,6 +644,17 @@ export interface CollectionStats {
   owners?: number;
 }
 
+/** React Query cannot compare a Map, so it would report every poll as a change. */
+function sameStats(a: CollectionStats, b: CollectionStats): boolean {
+  return (
+    a.sales === b.sales &&
+    a.supply === b.supply &&
+    a.owners === b.owners &&
+    a.volumeByCurrency.size === b.volumeByCurrency.size &&
+    [...a.volumeByCurrency].every(([currency, amount]) => b.volumeByCurrency.get(currency) === amount)
+  );
+}
+
 export function collectionStatsQuery(
   client: PublicClient | undefined,
   collection: MarketCollection | null | undefined,
@@ -641,6 +666,8 @@ export function collectionStatsQuery(
     enabled: IS_MARKETPLACE_CONFIGURED && Boolean(client && collection) && currencies.length > 0,
     refetchInterval: pollEvery(30_000, 30_000),
     staleTime: 15_000,
+    structuralSharing: (previous, next) =>
+      previous && sameStats(previous as CollectionStats, next as CollectionStats) ? previous : next,
     placeholderData: placeholder ? hydrateStats(placeholder) : undefined,
     queryFn: async (): Promise<CollectionStats> => {
       const c = collection!;

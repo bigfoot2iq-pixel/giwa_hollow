@@ -17,7 +17,8 @@ import { useCollectionListings, useCollectionOrderSummary, type ReceivedOffer } 
 import { manifestTokenMeta, useCollectionManifest, useTokenMeta } from "@/lib/marketplace/hooks/tokens";
 import { marketStep, useMarketSyncing, useTxFlow } from "@/lib/marketplace/hooks/flow";
 import type { MarketCollection, MarketListing, MarketOffer } from "@/lib/marketplace/types";
-import { AcceptOfferDialog, ListDialog, PickTile, toDialogItem, type DialogItem } from "./dialogs";
+import { PickTile, toDialogItem, type DialogItem } from "./dialog-item";
+import { AcceptOfferDialog, ListDialog } from "./lazy";
 import { NftCard, NftCardSkeleton, itemHref } from "./NftCard";
 import { PointsReward, PointsRewardForItems } from "./PointsReward";
 import { AddressLink, EmptyState, Modal, NftImage, PriceTag } from "./ui";

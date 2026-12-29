@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/db/server";
 import { isMissingTableError } from "@/lib/db/errors";
 import { verifyAdminSignature } from "@/lib/utils/auth";
-import {
-  MARKETPLACE_POINTS_MIGRATION,
-  POINT_RULES_TABLE,
-  ruleUpdateSchema,
-} from "@/lib/marketplace/points";
+import { MARKETPLACE_POINTS_MIGRATION, POINT_RULES_TABLE } from "@/lib/marketplace/points";
+import { ruleUpdateSchema } from "@/lib/marketplace/points-schemas";
 import { ruleFromRow } from "@/lib/marketplace/points-server";
 
 export const dynamic = "force-dynamic";

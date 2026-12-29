@@ -250,7 +250,9 @@ export function CollectionAvatar({
   name: string;
   className?: string;
 }) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // Small everywhere it is used, so IPFS logos come from the mirror's resized copy.
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const current = src ? mediaCandidates(src, MEDIA_URL, IPFS_GATEWAY, true).find((s) => !failed.has(s)) : undefined;
   return (
     <span
       className={cn(
@@ -258,9 +260,17 @@ export function CollectionAvatar({
         className,
       )}
     >
-      {src && src !== failedSrc ? (
+      {current ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" className="size-full object-cover" loading="lazy" onError={() => setFailedSrc(src)} />
+        <img
+          key={current}
+          src={current}
+          alt=""
+          className="size-full object-cover"
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed((prev) => new Set(prev).add(current))}
+        />
       ) : (
         <span className="text-[0.9em]">{name.slice(0, 1).toUpperCase()}</span>
       )}

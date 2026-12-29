@@ -13,13 +13,12 @@ import {
   pointAwardKey,
   pointScopeStatus,
   resolvePointAward,
-  ruleCreateSchema,
-  scopeUpdateSchema,
   sumWalletPoints,
   type AwardableEvent,
   type PointRule,
   type PointScopeConfig,
 } from "./points.ts";
+import { ruleCreateSchema, scopeUpdateSchema } from "./points-schemas.ts";
 
 const ARIWA = "0x1111111111111111111111111111111111111111";
 const OTHER = "0x2222222222222222222222222222222222222222";

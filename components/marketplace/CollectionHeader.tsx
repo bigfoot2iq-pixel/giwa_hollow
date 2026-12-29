@@ -3,6 +3,7 @@
 import { ArrowUpRight, Globe, Send } from "lucide-react";
 import type { Address } from "viem";
 import { cn } from "@/lib/utils/cn";
+import { bannerSrcSet } from "@/lib/marketplace/banner";
 import { COLLECTION_BANNER_OVERRIDES, EXPLORER_URL, NATIVE_CURRENCY } from "@/lib/marketplace/config";
 import { formatAmount, formatBps, formatCount } from "@/lib/marketplace/format";
 import { fillTemplate, resolveMediaUrl } from "@/lib/marketplace/metadata";
@@ -34,12 +35,16 @@ export function CollectionBanner({
   manifest,
   className,
   imageClassName,
+  // 1080 is enough behind the gradient; the 1500 px file can be six times larger.
+  sizes = "(min-width: 1080px) 1080px, 100vw",
 }: {
   collection: MarketCollection;
   manifest?: CollectionManifest;
   className?: string;
   /** Extra classes for the banner image, e.g. an object-position. */
   imageClassName?: string;
+  /** How wide the picture is drawn; a cropped banner is wider than its box. */
+  sizes?: string;
 }) {
   const banner = COLLECTION_BANNER_OVERRIDES[collection.slug] ?? collection.meta.banner;
   const template = collection.meta.thumbnail;
@@ -60,8 +65,12 @@ export function CollectionBanner({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             key={banner}
+            // Before src, or the browser starts on the largest file.
+            sizes={sizes}
+            srcSet={bannerSrcSet(banner)}
             src={banner}
             alt=""
+            decoding="async"
             onError={(event) => {
               event.currentTarget.style.visibility = "hidden";
             }}

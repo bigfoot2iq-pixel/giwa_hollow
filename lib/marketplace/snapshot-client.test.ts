@@ -92,9 +92,43 @@ test("snapshot client: concurrent readers share one request and a recent answer"
   await Promise.all([client.market(), client.market()]);
   await client.market();
   assert.equal(state.requests.length, 1);
-  state.ms += 20_000;
+  state.ms += 30_000;
   await client.market();
   assert.equal(state.requests.length, 2);
+});
+
+test("snapshot client: an unchanged file keeps the parsed copy, a changed one replaces it", async () => {
+  let ms = NOW * 1000;
+  let etag = 'W/"1"';
+  let body = marketFile();
+  let parsed = 0;
+  const client = createSnapshotClient({
+    baseUrl: "https://media.test/",
+    now: () => ms,
+    random: () => 0,
+    fetch: async () => {
+      const response = Response.json(body, { headers: { etag } });
+      const json = response.json.bind(response);
+      response.json = () => ((parsed += 1), json());
+      return response;
+    },
+  });
+  const first = await client.market();
+  ms += 30_000;
+  assert.equal(await client.market(), first);
+  assert.equal(parsed, 1);
+  etag = 'W/"2"';
+  body = marketFile({ block: 101 });
+  ms += 30_000;
+  assert.equal((await client.market()).block, 101);
+});
+
+test("snapshot rows: one array per file until a row expires", () => {
+  const list = [row(1), row(2, NOW + 2 * HOUR)];
+  const first = listingsFromRows(A, list, NOW);
+  assert.equal(listingsFromRows(A, list, NOW + 60), first);
+  assert.deepEqual(listingsFromRows(A, list, NOW + HOUR).map((l) => l.id), [2n]);
+  assert.equal(listingsFromRows(B, list, NOW)[0].collection, B);
 });
 
 test("snapshot client: a stopped indexer sends readers to the chain, a live one brings them back", async () => {
@@ -116,8 +150,8 @@ test("snapshot client: a stopped indexer sends readers to the chain, a live one 
 test("snapshot client: a moving heartbeat is trusted over the visitor's wrong clock", async () => {
   const { state, client } = setup({ [MARKET_SNAPSHOT_KEY]: marketFile({ generatedAt: NOW - HOUR }) });
   await assert.rejects(client.market(), SnapshotUnavailable);
-  state.files[MARKET_SNAPSHOT_KEY] = marketFile({ generatedAt: NOW - HOUR + 20 });
-  state.ms += 20_000;
+  state.files[MARKET_SNAPSHOT_KEY] = marketFile({ generatedAt: NOW - HOUR + 30 });
+  state.ms += 30_000;
   await client.market();
 });
 
