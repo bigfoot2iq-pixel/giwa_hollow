@@ -35,6 +35,9 @@ export function useMarketSyncing() {
   return useSyncExternalStore(subscribeSync, () => syncCount > 0, () => false);
 }
 
+/** Tries, one second apart, for a step that depends on the one just mined. */
+const SIMULATION_ATTEMPTS = 8;
+
 /** By then the indexer has seen the transaction and handed over its points. */
 const POINTS_SETTLE_MS = 90_000;
 
@@ -167,11 +170,25 @@ export function useTxFlow() {
             continue;
           }
 
-          const { request } = await client.simulateContract({
-            ...call,
-            account: address,
-            chain: giwaSepolia,
-          } as Parameters<typeof client.simulateContract>[0]);
+          const simulate = () =>
+            client.simulateContract({
+              ...call,
+              account: address,
+              chain: giwaSepolia,
+            } as Parameters<typeof client.simulateContract>[0]);
+          // Right after an earlier step was mined (an approval, usually), the
+          // node that answers may not have that block yet and report a revert.
+          let attempts = lastBlock === undefined ? 1 : SIMULATION_ATTEMPTS;
+          let simulation: Awaited<ReturnType<typeof simulate>> | undefined;
+          while (!simulation) {
+            try {
+              simulation = await simulate();
+            } catch (error) {
+              if (--attempts <= 0) throw error;
+              await new Promise((resolve) => setTimeout(resolve, 1_000));
+            }
+          }
+          const { request } = simulation;
 
           const hash = await writeContractAsync(request as Parameters<typeof writeContractAsync>[0]);
           lastHashRef.current = hash;

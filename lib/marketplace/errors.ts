@@ -42,6 +42,12 @@ const MARKET_ERRORS: Record<string, string> = {
   InvalidPhases: "The contract rejected this phase schedule.",
 };
 
+/** The payment token's errors, which the contract being called does not list in its ABI. */
+const TOKEN_ERROR_SELECTORS: Record<string, string> = {
+  "0xfb8f41b2": "ERC20InsufficientAllowance",
+  "0xe450d38c": "ERC20InsufficientBalance",
+};
+
 export function marketErrorMessage(error: unknown): string {
   if (isUserRejection(error)) return "You rejected the request in your wallet.";
   if (isChainMismatchError(error)) return "Switch your wallet to GIWA Sepolia and try again.";
@@ -49,7 +55,7 @@ export function marketErrorMessage(error: unknown): string {
   if (error instanceof BaseError) {
     const revert = error.walk((e) => e instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
-      const name = revert.data?.errorName;
+      const name = revert.data?.errorName ?? TOKEN_ERROR_SELECTORS[revert.signature ?? ""];
       if (name && MARKET_ERRORS[name]) return MARKET_ERRORS[name];
       if (revert.reason) return revert.reason;
     }
