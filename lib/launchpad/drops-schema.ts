@@ -21,6 +21,14 @@ const optionalUrl = (label: string, normalize: (value: string) => string | null)
 const required = (label: string, max: number) =>
   z.string().trim().min(1, `${label} is required.`).max(max, `${label} can be up to ${max} characters.`);
 
+const optionalText = (label: string, max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `${label} can be up to ${max} characters.`)
+    .nullable()
+    .transform((value) => value ?? "");
+
 const fields = z.object({
   slug: z.string().transform((value, ctx) => {
     const slug = normalizeSlug(value);
@@ -29,13 +37,18 @@ const fields = z.object({
     return slug ?? "";
   }),
   name: required("Name", 80),
-  symbol: required("Symbol", 16),
-  description: required("Description", 2000),
-  image_url: required("Cover art", 500).transform((value, ctx) => {
-    const url = normalizeArt(value);
-    if (!url) ctx.addIssue({ code: "custom", message: "Cover art needs an IPFS link or an https URL." });
-    return url ?? "";
-  }),
+  symbol: optionalText("Symbol", 16),
+  description: optionalText("Description", 2000),
+  image_url: z
+    .string()
+    .max(500)
+    .nullable()
+    .transform((value, ctx) => {
+      if (!value?.trim()) return "";
+      const url = normalizeArt(value);
+      if (!url) ctx.addIssue({ code: "custom", message: "Cover art needs an IPFS link or an https URL." });
+      return url ?? "";
+    }),
   banner_url: optionalUrl("Banner", normalizeArt),
   website_url: optionalUrl("Website", normalizeHttpUrl),
   x_url: optionalUrl("X", normalizeHttpUrl),

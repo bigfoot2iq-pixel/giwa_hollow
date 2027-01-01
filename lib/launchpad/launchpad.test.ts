@@ -107,6 +107,20 @@ test("collections: input is normalised and unsafe links are refused", () => {
   assert.equal(metadataBaseUri("https://example.com/meta/"), null);
 });
 
+test("collections: description and cover art are optional, bad links are still refused", () => {
+  const blank = createDropSchema.parse({ ...DROP, symbol: "", description: "", image_url: "" });
+  assert.equal(blank.symbol, "");
+  assert.equal(blank.description, "");
+  assert.equal(blank.image_url, "");
+  const empty = createDropSchema.parse({ ...DROP, description: null, image_url: null });
+  assert.equal(empty.description, "");
+  assert.equal(empty.image_url, "");
+  assert.equal(createDropSchema.safeParse({ ...DROP, image_url: "not a link" }).success, false);
+  const https = createDropSchema.parse({ ...DROP, image_url: "https://example.com/cover.png" });
+  assert.equal(https.image_url, "https://example.com/cover.png");
+  assert.equal(createDropSchema.safeParse({ ...DROP, description: "x".repeat(2001) }).success, false);
+});
+
 test("collections: the admin picks upcoming or open, and the supply decides sold out", () => {
   assert.equal(updateDropSchema.safeParse({ status: "soldout" }).success, false);
   assert.equal(dropTab("upcoming"), "upcoming");

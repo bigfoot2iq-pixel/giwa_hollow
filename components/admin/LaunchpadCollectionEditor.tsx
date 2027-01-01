@@ -122,7 +122,7 @@ export function LaunchpadCollectionEditor({
         <Heading>Details</Heading>
         <div className="grid gap-4 md:grid-cols-2">
           <TextField label="Name" value={details.name} onChange={set("name")} />
-          <TextField label="Symbol" value={details.symbol} onChange={(value) => set("symbol")(value.toUpperCase())} />
+          <TextField label="Symbol" hint="Optional" value={details.symbol} onChange={(value) => set("symbol")(value.toUpperCase())} />
           <TextField
             label="Page link"
             hint={`/launchpad/${details.slug || "…"}`}
@@ -132,8 +132,8 @@ export function LaunchpadCollectionEditor({
               set("slug")(value);
             }}
           />
-          <TextField label="Cover art" hint="IPFS link" placeholder="ipfs://…" value={details.image_url} onChange={set("image_url")} />
-          <TextField label="Description" className="md:col-span-2" multiline value={details.description} onChange={set("description")} />
+          <TextField label="Cover art" hint="Optional · IPFS or https link" placeholder="ipfs://…" value={details.image_url} onChange={set("image_url")} />
+          <TextField label="Description" hint="Optional" className="md:col-span-2" multiline value={details.description} onChange={set("description")} />
           <TextField label="Banner" hint="Optional" placeholder="ipfs://…" value={details.banner_url} onChange={set("banner_url")} />
           <TextField label="Website" hint="Optional" value={details.website_url} onChange={set("website_url")} />
           <TextField label="X" hint="Optional" placeholder="x.com/…" value={details.x_url} onChange={set("x_url")} />
@@ -200,8 +200,9 @@ function DeployForm({
   async function deploy() {
     setError(null);
     if (!/^[1-9]\d{0,8}$/.test(supply.trim())) return setError("Enter how many NFTs the collection has.");
-    const baseUri = metadataBaseUri(art.folder);
-    if (!baseUri) return setError("Enter the IPFS folder that holds the metadata files.");
+    const folder = art.folder.trim();
+    const baseUri = folder ? metadataBaseUri(folder) : "";
+    if (baseUri === null) return setError("Enter a valid IPFS folder, or leave it empty to add the art later.");
     const built = buildSchedule(schedule, PAYMENT_DECIMALS, nowSeconds());
     if ("error" in built) return setError(built.error);
     if (!wallet || !client) return setError("Connect the admin wallet first.");
@@ -229,7 +230,11 @@ function DeployForm({
 
       setProgress("Publishing the page…");
       await attach(saved.id, deployed);
-      toast.success(`${saved.name} is on the launchpad as Upcoming. Set it to Open when minting should start.`);
+      toast.success(
+        baseUri
+          ? `${saved.name} is on the launchpad as Upcoming. Set it to Open when minting should start.`
+          : `${saved.name} is on the launchpad as Upcoming. Add its art from Manage whenever you are ready.`,
+      );
     } catch (deployError) {
       if (deployed) {
         // The contract exists: keep its address so a retry cannot deploy a second one.
@@ -283,7 +288,7 @@ function DeployForm({
 
       <div className="space-y-3">
         <FormError message={error} />
-        <button type="button" disabled={Boolean(progress) || !name || !symbol} onClick={() => void deploy()} className="btn-iris px-6 text-[12px]">
+        <button type="button" disabled={Boolean(progress) || !name} onClick={() => void deploy()} className="btn-iris px-6 text-[12px]">
           {progress && <Loader2 className="size-4 animate-spin" />}
           {progress ?? "Deploy and publish"}
         </button>
@@ -673,9 +678,9 @@ function ArtField({ value, onChange }: { value: ArtValue; onChange: (value: ArtV
       <div className="flex flex-wrap items-end gap-2">
         <TextField
           label="Metadata folder"
-          hint="IPFS folder with 1.json, 2.json, …"
+          hint="Optional · IPFS folder with 1.json, 2.json, …"
           className="min-w-72 flex-1"
-          placeholder="ipfs://…"
+          placeholder="ipfs://… (optional)"
           value={value.folder}
           disabled={checking}
           onChange={(folder) => {
