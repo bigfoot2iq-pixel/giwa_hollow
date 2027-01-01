@@ -4,7 +4,7 @@ import { concat, keccak256, type Address, type Hex } from "viem";
 import { createDbClient } from "../db/client.ts";
 import { testDatabase } from "../db/testing.ts";
 import { allowlistLeaf, buildAllowlist, decodeProof, encodeProof, parseWalletList } from "./allowlist.ts";
-import { dropTab, metadataBaseUri, normalizeArt } from "./drops.ts";
+import { dropPictures, dropTab, metadataBaseUri, normalizeArt } from "./drops.ts";
 import { createDropSchema, updateDropSchema } from "./drops-schema.ts";
 import { buildSchedule, dropState, toDropPhases, type PhaseForm, type ScheduleForm } from "./schedule.ts";
 
@@ -89,7 +89,7 @@ test("schedule: phases can be left out, and mistakes are explained", () => {
 
 const DROP = {
   slug: "Soft-Cats", name: "Soft Cats", symbol: "CATS", description: "Cats.", image_url: `https://ipfs.io/ipfs/${CID}/1.png`,
-  banner_url: "", website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
+  banner_url: "", gallery_1_url: "", gallery_2_url: `https://ipfs.io/ipfs/${CID}/2.png`, gallery_3_url: null, website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
 };
 
 test("collections: input is normalised and unsafe links are refused", () => {
@@ -119,6 +119,15 @@ test("collections: description and cover art are optional, bad links are still r
   const https = createDropSchema.parse({ ...DROP, image_url: "https://example.com/cover.png" });
   assert.equal(https.image_url, "https://example.com/cover.png");
   assert.equal(createDropSchema.safeParse({ ...DROP, description: "x".repeat(2001) }).success, false);
+});
+
+test("collections: the artwork frame shows the admin's pictures, or the cover without any", () => {
+  const drop = createDropSchema.parse(DROP);
+  assert.deepEqual(dropPictures(drop), [`ipfs://${CID}/2.png`]);
+  assert.deepEqual(dropPictures({ ...drop, gallery_2_url: null }), [drop.image_url]);
+  assert.equal(createDropSchema.safeParse({ ...DROP, gallery_1_url: "javascript:alert(1)" }).success, false);
+  // An edit to something else leaves the pictures alone.
+  assert.deepEqual(updateDropSchema.parse({ name: "Cats" }), { name: "Cats" });
 });
 
 test("collections: the admin picks upcoming or open, and the supply decides sold out", () => {

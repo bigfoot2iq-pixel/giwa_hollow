@@ -29,6 +29,10 @@ export interface LaunchpadDrop {
   contract_address: `0x${string}` | null;
   image_url: string;
   banner_url: string | null;
+  /** Shown in the artwork frame on the mint tab, in place of the cover. */
+  gallery_1_url: string | null;
+  gallery_2_url: string | null;
+  gallery_3_url: string | null;
   website_url: string | null;
   x_url: string | null;
   discord_url: string | null;
@@ -47,6 +51,14 @@ export function normalizeArt(value: string): string | null {
   const ref = parseIpfsRef(value);
   if (ref) return `ipfs://${ref.key.slice("ipfs/".length)}`;
   return value.trim().startsWith("ipfs:") ? null : normalizeHttpUrl(value);
+}
+
+export const GALLERY_KEYS = ["gallery_1_url", "gallery_2_url", "gallery_3_url"] as const;
+
+/** The pictures for the artwork frame: the admin's own, or the cover when there are none. */
+export function dropPictures(drop: Pick<LaunchpadDrop, "image_url" | (typeof GALLERY_KEYS)[number]>): string[] {
+  const gallery = GALLERY_KEYS.flatMap((key) => drop[key] || []);
+  return gallery.length ? gallery : [drop.image_url];
 }
 
 /** The contract's base URI for a metadata folder, with the trailing slash it needs. */

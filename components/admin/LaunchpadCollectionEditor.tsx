@@ -12,7 +12,7 @@ import { giwaSepolia } from "@/lib/contracts/config";
 import { LaunchpadCollectionABI } from "@/lib/contracts/LaunchpadCollectionABI";
 import { ALLOWLIST_CHUNK, encodeProof, parseWalletList, type Allowlist } from "@/lib/launchpad/allowlist";
 import { ERC20_PAYMENT_ABI } from "@/lib/launchpad/currency";
-import { metadataBaseUri, type LaunchpadDrop } from "@/lib/launchpad/drops";
+import { GALLERY_KEYS, metadataBaseUri, normalizeArt, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { ARIWA_TOKEN, PAYMENT_DECIMALS, paymentSymbol, priceLabel, useLaunchInfo } from "@/lib/launchpad/hooks";
 import {
   PHASE_KINDS, PHASE_LABELS, PUBLIC_PHASE, buildSchedule, toDropPhases,
@@ -21,11 +21,11 @@ import {
 import { IPFS_GATEWAY, MEDIA_URL } from "@/lib/marketplace/config";
 import { marketErrorMessage } from "@/lib/marketplace/errors";
 import { useTxFlow } from "@/lib/marketplace/hooks/flow";
-import { parseTokenJson, slugify } from "@/lib/marketplace/metadata";
+import { parseTokenJson, resolveMediaUrl, slugify } from "@/lib/marketplace/metadata";
 import { mediaCandidates } from "@/lib/media/ipfs";
 import { useAdminRequest, type AdminRequest } from "./LaunchpadCollections";
 
-const TEXT_FIELDS = ["name", "symbol", "slug", "description", "image_url", "banner_url", "website_url", "x_url", "discord_url", "telegram_url"] as const;
+const TEXT_FIELDS = ["name", "symbol", "slug", "description", "image_url", "banner_url", ...GALLERY_KEYS, "website_url", "x_url", "discord_url", "telegram_url"] as const;
 type Details = Record<(typeof TEXT_FIELDS)[number], string>;
 
 const toLocal = (unix: number) => format(new Date(unix * 1000), "yyyy-MM-dd'T'HH:mm");
@@ -139,6 +139,21 @@ export function LaunchpadCollectionEditor({
           <TextField label="X" hint="Optional" placeholder="x.com/…" value={details.x_url} onChange={set("x_url")} />
           <TextField label="Discord" hint="Optional" placeholder="discord.gg/…" value={details.discord_url} onChange={set("discord_url")} />
           <TextField label="Telegram" hint="Optional" placeholder="t.me/…" value={details.telegram_url} onChange={set("telegram_url")} />
+          <fieldset className="rounded-2xl border border-ink/[0.1] bg-paper/60 p-4 md:col-span-2">
+            <legend className="sr-only">Artwork</legend>
+            <p className="text-[13px] font-semibold text-ink">Artwork</p>
+            <p className="mt-1 text-[11.5px] leading-5 text-ink-mute">
+              Up to 3 pictures shown large next to the mint panel. Square pictures fit best. Leave all empty to show the cover art.
+            </p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              {GALLERY_KEYS.map((key, index) => (
+                <div key={key}>
+                  <ArtPreview url={details[key]} empty={`Artwork ${index + 1}`} className="mb-3 aspect-square w-full rounded-2xl" />
+                  <TextField label={`Artwork ${index + 1}`} hint="Optional" placeholder="ipfs://…" value={details[key]} onChange={set(key)} />
+                </div>
+              ))}
+            </div>
+          </fieldset>
         </div>
         <div className="mt-4 space-y-3">
           <FormError message={error} />
@@ -708,6 +723,14 @@ function ArtField({ value, onChange }: { value: ArtValue; onChange: (value: ArtV
 
 function Heading({ children }: { children: ReactNode }) {
   return <h4 className="mb-4 font-header text-[16px] font-extrabold tracking-[-0.02em] text-ink">{children}</h4>;
+}
+
+function ArtPreview({ url, empty, className }: { url: string; empty: string; className: string }) {
+  const source = resolveMediaUrl(normalizeArt(url));
+  if (source) return <NftImage resized sources={[source]} alt={`${empty} preview`} className={className} />;
+  return (
+    <div className={`flex items-center justify-center bg-cream-3 text-[11px] text-ink-mute ${className}`}>{empty}</div>
+  );
 }
 
 function TextField({

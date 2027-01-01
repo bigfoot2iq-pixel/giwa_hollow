@@ -50,6 +50,9 @@ const fields = z.object({
       return url ?? "";
     }),
   banner_url: optionalUrl("Banner", normalizeArt),
+  gallery_1_url: optionalUrl("Artwork 1", normalizeArt),
+  gallery_2_url: optionalUrl("Artwork 2", normalizeArt),
+  gallery_3_url: optionalUrl("Artwork 3", normalizeArt),
   website_url: optionalUrl("Website", normalizeHttpUrl),
   x_url: optionalUrl("X", normalizeHttpUrl),
   discord_url: optionalUrl("Discord", normalizeHttpUrl),
