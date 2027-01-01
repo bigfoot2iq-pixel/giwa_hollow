@@ -11,18 +11,18 @@ import { DateTimePicker } from "@/components/ui/date-time-picker";
 import { giwaSepolia } from "@/lib/contracts/config";
 import { LaunchpadCollectionABI } from "@/lib/contracts/LaunchpadCollectionABI";
 import { ALLOWLIST_CHUNK, encodeProof, parseWalletList, type Allowlist } from "@/lib/launchpad/allowlist";
+import { findToken, readArtFolder } from "@/lib/launchpad/art";
 import { ERC20_PAYMENT_ABI } from "@/lib/launchpad/currency";
-import { GALLERY_KEYS, metadataBaseUri, normalizeArt, type LaunchpadDrop } from "@/lib/launchpad/drops";
+import { GALLERY_KEYS, metadataBaseUri, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { ARIWA_TOKEN, PAYMENT_DECIMALS, paymentSymbol, priceLabel, useLaunchInfo } from "@/lib/launchpad/hooks";
 import {
   PHASE_KINDS, PHASE_LABELS, PUBLIC_PHASE, buildSchedule, toDropPhases,
   type LaunchInfo, type PhaseForm, type PhaseKind, type ScheduleForm,
 } from "@/lib/launchpad/schedule";
-import { IPFS_GATEWAY, MEDIA_URL } from "@/lib/marketplace/config";
 import { marketErrorMessage } from "@/lib/marketplace/errors";
 import { useTxFlow } from "@/lib/marketplace/hooks/flow";
-import { parseTokenJson, resolveMediaUrl, slugify } from "@/lib/marketplace/metadata";
-import { mediaCandidates } from "@/lib/media/ipfs";
+import { slugify } from "@/lib/marketplace/metadata";
+import { ArtworkPicker } from "./ArtworkPicker";
 import { useAdminRequest, type AdminRequest } from "./LaunchpadCollections";
 
 const TEXT_FIELDS = ["name", "symbol", "slug", "description", "image_url", "banner_url", ...GALLERY_KEYS, "website_url", "x_url", "discord_url", "telegram_url"] as const;
@@ -70,6 +70,9 @@ export function LaunchpadCollectionEditor({
   // A new collection becomes a saved draft on the way to being deployed.
   const [draft, setDraft] = useState<LaunchpadDrop>();
   const drop = initial ?? draft;
+  const client = usePublicClient({ chainId: giwaSepolia.id });
+  /** The metadata folder typed before deployment; the contract keeps it afterwards. */
+  const [art, setArt] = useState<ArtValue>({ folder: "", suffix: ".json" });
   const [details, setDetails] = useState<Details>(
     () => Object.fromEntries(TEXT_FIELDS.map((key) => [key, initial?.[key] ?? ""])) as Details,
   );
@@ -139,21 +142,14 @@ export function LaunchpadCollectionEditor({
           <TextField label="X" hint="Optional" placeholder="x.com/…" value={details.x_url} onChange={set("x_url")} />
           <TextField label="Discord" hint="Optional" placeholder="discord.gg/…" value={details.discord_url} onChange={set("discord_url")} />
           <TextField label="Telegram" hint="Optional" placeholder="t.me/…" value={details.telegram_url} onChange={set("telegram_url")} />
-          <fieldset className="rounded-2xl border border-ink/[0.1] bg-paper/60 p-4 md:col-span-2">
-            <legend className="sr-only">Artwork</legend>
-            <p className="text-[13px] font-semibold text-ink">Artwork</p>
-            <p className="mt-1 text-[11.5px] leading-5 text-ink-mute">
-              Up to 3 pictures shown large next to the mint panel. Square pictures fit best. Leave all empty to show the cover art.
-            </p>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              {GALLERY_KEYS.map((key, index) => (
-                <div key={key}>
-                  <ArtPreview url={details[key]} empty={`Artwork ${index + 1}`} className="mb-3 aspect-square w-full rounded-2xl" />
-                  <TextField label={`Artwork ${index + 1}`} hint="Optional" placeholder="ipfs://…" value={details[key]} onChange={set(key)} />
-                </div>
-              ))}
-            </div>
-          </fieldset>
+          <ArtworkPicker
+            value={details}
+            onChange={(key, url) => set(key)(url)}
+            upload={async (picture) => (await request<{ url: string }>("artwork", { method: "POST", body: picture })).url}
+            findFolder={async () =>
+              drop?.contract_address && client ? readArtFolder(client, drop.contract_address) : metadataBaseUri(art.folder)
+            }
+          />
         </div>
         <div className="mt-4 space-y-3">
           <FormError message={error} />
@@ -182,7 +178,7 @@ export function LaunchpadCollectionEditor({
       {drop?.contract_address ? (
         <DeployedSettings address={drop.contract_address} request={request} />
       ) : (
-        <DeployForm name={details.name} symbol={details.symbol} request={request} saveDetails={saveDetails} attach={attach} draft={drop} />
+        <DeployForm name={details.name} symbol={details.symbol} request={request} saveDetails={saveDetails} attach={attach} draft={drop} art={art} setArt={setArt} />
       )}
     </div>
   );
@@ -191,7 +187,7 @@ export function LaunchpadCollectionEditor({
 /* ---- Before deployment ---- */
 
 function DeployForm({
-  name, symbol, request, saveDetails, attach, draft,
+  name, symbol, request, saveDetails, attach, draft, art, setArt,
 }: {
   name: string;
   symbol: string;
@@ -199,6 +195,8 @@ function DeployForm({
   saveDetails: () => Promise<LaunchpadDrop>;
   attach: (id: string, address: string) => Promise<void>;
   draft?: LaunchpadDrop;
+  art: ArtValue;
+  setArt: (art: ArtValue) => void;
 }) {
   const { address: wallet, chainId } = useAccount();
   const client = usePublicClient({ chainId: giwaSepolia.id });
@@ -206,7 +204,6 @@ function DeployForm({
   const { switchChainAsync } = useSwitchChain();
   const [supply, setSupply] = useState("");
   const [payment, setPayment] = useState<Address>(zeroAddress);
-  const [art, setArt] = useState<ArtValue>({ folder: "", suffix: ".json" });
   const [schedule, setSchedule] = useState(emptySchedule);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -659,20 +656,7 @@ interface ArtValue {
 }
 
 /** Find token 1 in the folder, trying the two usual file names. */
-async function findFirstToken(baseUri: string) {
-  for (const suffix of [".json", ""] as const) {
-    for (const url of mediaCandidates(`${baseUri}1${suffix}`, MEDIA_URL ?? "/media", IPFS_GATEWAY)) {
-      try {
-        const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-        if (!response.ok) continue;
-        return { suffix, token: parseTokenJson(await response.json()) };
-      } catch {
-        // Not JSON, or this gateway did not answer: try the next one.
-      }
-    }
-  }
-  return null;
-}
+const findFirstToken = (baseUri: string) => findToken(baseUri, "1");
 
 function ArtField({ value, onChange }: { value: ArtValue; onChange: (value: ArtValue) => void }) {
   const [checking, setChecking] = useState(false);
@@ -723,14 +707,6 @@ function ArtField({ value, onChange }: { value: ArtValue; onChange: (value: ArtV
 
 function Heading({ children }: { children: ReactNode }) {
   return <h4 className="mb-4 font-header text-[16px] font-extrabold tracking-[-0.02em] text-ink">{children}</h4>;
-}
-
-function ArtPreview({ url, empty, className }: { url: string; empty: string; className: string }) {
-  const source = resolveMediaUrl(normalizeArt(url));
-  if (source) return <NftImage resized sources={[source]} alt={`${empty} preview`} className={className} />;
-  return (
-    <div className={`flex items-center justify-center bg-cream-3 text-[11px] text-ink-mute ${className}`}>{empty}</div>
-  );
 }
 
 function TextField({

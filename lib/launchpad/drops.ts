@@ -53,6 +53,8 @@ export function normalizeArt(value: string): string | null {
   return value.trim().startsWith("ipfs:") ? null : normalizeHttpUrl(value);
 }
 
+/** For one uploaded artwork picture. */
+export const MAX_ARTWORK_BYTES = 8 * 1024 * 1024;
 export const GALLERY_KEYS = ["gallery_1_url", "gallery_2_url", "gallery_3_url"] as const;
 
 /** The pictures for the artwork frame: the admin's own, or the cover when there are none. */

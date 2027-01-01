@@ -23,10 +23,11 @@ export function useAdminRequest(): AdminRequest {
   const { getAdminAuth } = useAdminAuth();
   return useCallback(
     async <T,>(path: string, init?: { method: string; body?: unknown }) => {
+      const isFile = init?.body instanceof Blob;
       const response = await fetch(`/api/admin/launchpad/${path}`, {
         method: init?.method,
-        headers: { ...adminAuthHeaders(await getAdminAuth()), "Content-Type": "application/json" },
-        body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+        headers: { ...adminAuthHeaders(await getAdminAuth()), ...(isFile ? {} : { "Content-Type": "application/json" }) },
+        body: isFile ? (init.body as Blob) : init?.body === undefined ? undefined : JSON.stringify(init.body),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || "The request failed. Please try again.");
