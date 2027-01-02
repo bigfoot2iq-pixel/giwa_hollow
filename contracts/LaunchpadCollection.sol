@@ -13,8 +13,10 @@ import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProo
  * @notice One launchpad drop. The admin dashboard deploys a fresh copy per
  *         collection, fully configured by its constructor.
  *
- * A drop has one to three phases, always in this order: OG, waitlist, public.
+ * A drop has up to three phases, always in this order: OG, waitlist, public.
  * Any of them can be left out. Each has its own price and per-wallet limit.
+ * With no phases the drop is unscheduled: only {ownerMint} works until the
+ * owner calls {setPhases}.
  *
  * Phases are back to back: the first opens at {startTime} and each later one
  * opens the second the previous one ends. The clock alone moves the drop
@@ -23,6 +25,9 @@ import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProo
  * OG and waitlist are allowlists: the contract stores a Merkle root, and a
  * wallet mints with a proof. Leaves are double-hashed addresses
  * (OpenZeppelin's standard tree with a single `address` field).
+ *
+ * The {platform} wallet, separate from the owner, can take a share of paid mints, which is set aside at the moment of each mint: changing the
+ * fee never touches what was already earned, and the owner cannot withdraw it.
  */
 contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -57,7 +62,8 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         Phase[] phases;
     }
 
-    uint256 public immutable maxSupply;
+    /// @notice Most tokens that can ever exist. See {setMaxSupply}.
+    uint256 public maxSupply;
     /// @notice ERC20 mints are paid in, or the zero address for native ETH.
     address public immutable paymentToken;
 
@@ -68,12 +74,24 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
     /// @dev Appended to the token id, usually ".json"; some art folders have none.
     string private _uriSuffix;
 
+    /// @notice Upper bound for the platform fee (10%).
+    uint16 public constant MAX_FEE_BPS = 1_000;
+    /// @notice Sets the platform fee and receives it. Not the owner's to change.
+    address public platform;
+    /// @notice The platform's share of each paid mint, in basis points.
+    uint16 public feeBps;
+    /// @notice Fees set aside in {paymentToken} and not withdrawn yet.
+    uint256 public feesOwed;
+
     /// @dev Mints per wallet, counted separately for each phase.
     mapping(address wallet => mapping(Kind kind => uint256)) private _mintedIn;
 
     event PhasesUpdated(uint64 startTime, Phase[] phases);
     event PhaseMinted(address indexed wallet, Kind indexed kind, uint256 quantity);
+    event MaxSupplyUpdated(uint256 maxSupply);
     event BaseURIUpdated(string baseURI, string suffix);
+    event PlatformFeeUpdated(uint16 feeBps);
+    event PlatformUpdated(address platform);
 
     error MintClosed();
     error PhaseChanged();
@@ -87,6 +105,13 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
     error InvalidSupply();
     error InvalidPaymentToken();
     error InvalidPhases();
+    error InvalidFee();
+    error NotPlatform();
+
+    modifier onlyPlatform() {
+        if (msg.sender != platform) revert NotPlatform();
+        _;
+    }
 
     constructor(
         address initialOwner,
@@ -97,7 +122,9 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         string memory baseURI_,
         string memory uriSuffix_,
         uint64 startTime_,
-        Phase[] memory phases_
+        Phase[] memory phases_,
+        address platform_,
+        uint16 feeBps_
     ) ERC721A(name_, symbol_) Ownable(initialOwner) {
         if (maxSupply_ == 0) revert InvalidSupply();
         if (paymentToken_ != address(0) && paymentToken_.code.length == 0) {
@@ -108,6 +135,8 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         _baseTokenURI = baseURI_;
         _uriSuffix = uriSuffix_;
         _setPhases(startTime_, phases_);
+        _setPlatform(platform_);
+        _setPlatformFee(feeBps_);
     }
 
     // ---- Minting ------------------------------------------------------------
@@ -143,6 +172,7 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         _mintedIn[msg.sender][kind] = mintedNow;
 
         uint256 cost = uint256(phase.price) * quantity;
+        feesOwed += (cost * feeBps) / 10_000;
         if (paymentToken == address(0)) {
             if (msg.value != cost) revert WrongPayment();
         } else {
@@ -165,9 +195,21 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         _mint(to, quantity);
     }
 
-    /// @notice Replace the whole schedule. Per-wallet counts are kept.
+    /// @notice Replace the whole schedule. Per-wallet counts are kept. An empty
+    ///         one closes the mint until phases are set again.
     function setPhases(uint64 startTime_, Phase[] calldata phases_) external onlyOwner {
         _setPhases(startTime_, phases_);
+    }
+
+    /// @notice Change the supply: freely before the first mint, and only down
+    ///         afterwards, so nobody's token is ever diluted.
+    function setMaxSupply(uint256 maxSupply_) external onlyOwner {
+        uint256 minted = _totalMinted();
+        if (maxSupply_ == 0 || maxSupply_ < minted || (minted > 0 && maxSupply_ > maxSupply)) {
+            revert InvalidSupply();
+        }
+        maxSupply = maxSupply_;
+        emit MaxSupplyUpdated(maxSupply_);
     }
 
     function setBaseURI(string calldata baseURI_, string calldata uriSuffix_) external onlyOwner {
@@ -176,22 +218,61 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
         emit BaseURIUpdated(baseURI_, uriSuffix_);
     }
 
-    /// @notice Send the ETH proceeds to `to`.
+    /// @notice Send the ETH proceeds to `to`, without the platform's fees.
     function withdraw(address payable to) external onlyOwner {
         if (to == address(0)) revert ZeroAddress();
-        (bool ok,) = to.call{value: address(this).balance}("");
-        if (!ok) revert WithdrawFailed();
+        _sendETH(to, address(this).balance - (paymentToken == address(0) ? feesOwed : 0));
     }
 
-    /// @notice Send this contract's whole balance of an ERC20 to `to`.
+    /// @notice Send this contract's balance of an ERC20 to `to`, without the
+    ///         platform's fees.
     function withdrawToken(address token, address to) external onlyOwner {
         if (to == address(0)) revert ZeroAddress();
-        IERC20(token).safeTransfer(to, IERC20(token).balanceOf(address(this)));
+        uint256 reserved = token == paymentToken ? feesOwed : 0;
+        IERC20(token).safeTransfer(to, IERC20(token).balanceOf(address(this)) - reserved);
+    }
+
+    // ---- Platform -----------------------------------------------------------
+
+    /// @notice Change the fee for mints from now on. Zero turns it off.
+    function setPlatformFee(uint16 feeBps_) external onlyPlatform {
+        _setPlatformFee(feeBps_);
+    }
+
+    /// @notice Hand the fee, and what is still owed, to another wallet.
+    function setPlatform(address platform_) external onlyPlatform {
+        _setPlatform(platform_);
+    }
+
+    /// @notice Send the fees collected so far to `to`.
+    function withdrawFees(address payable to) external onlyPlatform {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 amount = feesOwed;
+        feesOwed = 0;
+        if (paymentToken == address(0)) _sendETH(to, amount);
+        else IERC20(paymentToken).safeTransfer(to, amount);
+    }
+
+    function _setPlatform(address platform_) private {
+        if (platform_ == address(0)) revert ZeroAddress();
+        platform = platform_;
+        emit PlatformUpdated(platform_);
+    }
+
+    function _setPlatformFee(uint16 feeBps_) private {
+        if (feeBps_ > MAX_FEE_BPS) revert InvalidFee();
+        feeBps = feeBps_;
+        emit PlatformFeeUpdated(feeBps_);
+    }
+
+    function _sendETH(address payable to, uint256 amount) private {
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert WithdrawFailed();
     }
 
     function _setPhases(uint64 startTime_, Phase[] memory phases_) private {
         uint256 count = phases_.length;
-        if (count == 0 || count > 3) revert InvalidPhases();
+        if (count > 3) revert InvalidPhases();
 
         delete _phases;
         uint64 opensAt = startTime_;
@@ -217,6 +298,16 @@ contract LaunchpadCollection is ERC721A, Ownable, ReentrancyGuard {
 
     function totalMinted() external view returns (uint256) {
         return _totalMinted();
+    }
+
+    /// @notice Who takes the fee, how much, and what is waiting for them.
+    function platformFee() external view returns (address receiver, uint16 bps, uint256 owed) {
+        return (platform, feeBps, feesOwed);
+    }
+
+    /// @notice Where the metadata lives: token URIs are base + id + suffix.
+    function metadataURI() external view returns (string memory base, string memory suffix) {
+        return (_baseTokenURI, _uriSuffix);
     }
 
     function launchInfo() external view returns (LaunchInfo memory) {

@@ -17,8 +17,9 @@ export const PAYMENT_DECIMALS = 18;
 export const ARIWA_TOKEN = contracts.ariwaToken.address;
 
 export const paymentSymbol = (token: Address): string => (token === zeroAddress ? "ETH" : "ARIWA");
+/** What is really charged or paid out, so not rounded like the marketplace's price tags. */
 export const priceLabel = (value: bigint, token: Address): string =>
-  value === 0n ? "Free" : `${formatAmount(value, PAYMENT_DECIMALS)} ${paymentSymbol(token)}`;
+  value === 0n ? "Free" : `${formatAmount(value, PAYMENT_DECIMALS, { compact: false })} ${paymentSymbol(token)}`;
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { headers: { Accept: "application/json" } });

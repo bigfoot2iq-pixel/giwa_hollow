@@ -7,7 +7,7 @@ import { Modal, NftImage } from "@/components/marketplace/ui";
 import { EXPLORER_URL } from "@/lib/marketplace/config";
 import { txUrl } from "@/lib/marketplace/hooks/flow";
 import { useTokenMeta } from "@/lib/marketplace/hooks/tokens";
-import type { LaunchpadDrop } from "@/lib/launchpad/drops";
+import { dropPictures, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { resolveMediaUrl } from "@/lib/marketplace/metadata";
 import type { MarketCollection } from "@/lib/marketplace/types";
 import { cn } from "@/lib/utils/cn";
@@ -39,29 +39,44 @@ function NftCard({ collection, tokenId, onOpen }: { collection: MarketCollection
   );
 }
 
-/** The cover with a few real pieces under it; picking one shows it large. */
+/** Tiles under the large picture. */
+const ARTWORK_TILES = 4;
+
+/** The collection's pictures, then its newest pieces; picking one shows it large. */
 export const DropArtwork = memo(function DropArtwork({ drop, collection, latest }: { drop: LaunchpadDrop; collection: MarketCollection; latest: bigint[] }) {
-  const [picked, setPicked] = useState<bigint | null>(null);
-  const cover = resolveMediaUrl(drop.image_url);
+  const pictures = dropPictures(drop);
+  /** A number is one of the pictures, a bigint a minted NFT. */
+  const [picked, setPicked] = useState<number | bigint>(0);
+  const nfts = latest.slice(0, ARTWORK_TILES - pictures.length);
   return (
     <div className="lg:sticky lg:top-[100px]">
-      {picked === null ? (
-        <NftImage resized sources={[cover]} alt={`${drop.name} artwork`} eager className="aspect-square w-full rounded-[26px] border border-ink/[0.08]" />
+      {typeof picked === "number" ? (
+        <NftImage
+          key={picked}
+          resized
+          sources={[resolveMediaUrl(pictures[picked] ?? pictures[0])]}
+          alt={`${drop.name} artwork`}
+          eager
+          className="aspect-square w-full rounded-[26px] border border-ink/[0.08]"
+        />
       ) : (
         <LargeNft key={String(picked)} collection={collection} tokenId={picked} />
       )}
-      {latest.length > 0 && (
+      {pictures.length + nfts.length > 1 && (
         <div className="mt-3 grid grid-cols-4 gap-3" role="group" aria-label="Artwork">
-          <button
-            type="button"
-            aria-label="Cover art"
-            aria-pressed={picked === null}
-            onClick={() => setPicked(null)}
-            className={cn("overflow-hidden rounded-2xl border-2 transition", picked === null ? "border-iris" : "border-transparent opacity-70 hover:opacity-100")}
-          >
-            <NftImage resized sources={[cover]} alt="" className="aspect-square w-full" />
-          </button>
-          {latest.map((id) => (
+          {pictures.map((url, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`Artwork ${index + 1}`}
+              aria-pressed={picked === index}
+              onClick={() => setPicked(index)}
+              className={cn("overflow-hidden rounded-xl border-2 transition", picked === index ? "border-iris" : "border-transparent opacity-70 hover:opacity-100")}
+            >
+              <NftImage resized sources={[resolveMediaUrl(url)]} alt="" className="aspect-square w-full" />
+            </button>
+          ))}
+          {nfts.map((id) => (
             <Thumb key={String(id)} collection={collection} tokenId={id} active={picked === id} onSelect={() => setPicked(id)} size="aspect-square w-full" />
           ))}
         </div>

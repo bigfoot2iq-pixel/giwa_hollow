@@ -6,7 +6,7 @@ import { useAccount } from "wagmi";
 import type { Address, Hash } from "viem";
 import Link from "@/components/ui/link";
 import { EmptyState, Skeleton, Tabs } from "@/components/marketplace/ui";
-import type { LaunchpadDrop } from "@/lib/launchpad/drops";
+import { dropListing, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { dropCollection, useAllowlist, useDropActivity, useDrops, useLaunchInfo, useNow } from "@/lib/launchpad/hooks";
 import { dropState, toDropPhases } from "@/lib/launchpad/schedule";
 import { useOwnedTokens } from "@/lib/marketplace/hooks/tokens";
@@ -17,6 +17,7 @@ import { MintProgress, dropStatus } from "./DropParts";
 import { DropMintPanel } from "./DropMintPanel";
 import { DropArtwork, DropNftGrid, MintReveal } from "./DropNfts";
 import { DropSchedule } from "./DropSchedule";
+import { DropStatusPill } from "./DropStatusPill";
 
 /** /launchpad/<slug>. */
 export function DropView({ slug }: { slug: string }) {
@@ -64,6 +65,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
   const phases = info ? toDropPhases(info) : [];
   const allowlist = useAllowlist(phases, address);
   const phase = state && "phase" in state ? state.phase : undefined;
+  const status = dropStatus(state, isError, dropListing(drop, state));
   const activeIndex = phases.findIndex((entry) => entry.kind === phase?.kind);
 
   const [tab, setTab] = useState<DropTabId>("mint");
@@ -98,7 +100,7 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
       <DropHeader
         drop={drop}
         info={info}
-        status={dropStatus(state, isError, drop.status)}
+        status={status}
         phase={phase ?? phases.at(-1)}
         owners={activity.data?.owners}
       />
@@ -121,7 +123,13 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
           <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8">
             <DropArtwork drop={drop} collection={collection} latest={newest} />
             <div className="space-y-6">
-              <h2 className="font-header text-[26px] font-extrabold tracking-[-0.04em] text-ink">Mint {drop.name}</h2>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <h2 className="font-header text-[26px] font-extrabold tracking-[-0.04em] text-ink">Mint {drop.name}</h2>
+                <DropStatusPill
+                  status={status}
+                  className={status.tone === "setup" ? "border-iris/25 bg-iris/[0.08] text-iris-deep" : undefined}
+                />
+              </div>
               {info && state ? (
                 <>
                   <MintProgress minted={info.totalMinted} supply={info.maxSupply} />
@@ -136,13 +144,15 @@ function Drop({ drop }: { drop: LaunchpadDrop }) {
                       setReveal(mint);
                     }}
                   />
-                  <DropSchedule
-                    phases={phases}
-                    info={info}
-                    now={now}
-                    open={drop.status !== "upcoming" && state.status === "live"}
-                    entries={allowlist.map((entry) => entry.data)}
-                  />
+                  {phases.length > 0 && (
+                    <DropSchedule
+                      phases={phases}
+                      info={info}
+                      now={now}
+                      open={dropListing(drop, state) === "open" && state.status === "live"}
+                      entries={allowlist.map((entry) => entry.data)}
+                    />
+                  )}
                 </>
               ) : isError ? (
                 <EmptyState

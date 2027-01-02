@@ -23,10 +23,8 @@ export const metadata: Metadata = {
 // render.
 export default function CreatePage() {
   return (
-    <div className="page-shell">
-      <Suspense fallback={<LaunchpadRequestSection />}>
-        <LaunchpadRequestSectionFromUrl />
-      </Suspense>
-    </div>
+    <Suspense fallback={<LaunchpadRequestSection />}>
+      <LaunchpadRequestSectionFromUrl />
+    </Suspense>
   );
 }

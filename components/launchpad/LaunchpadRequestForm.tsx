@@ -327,7 +327,7 @@ export function LaunchpadRequestForm({
                 onChange={(value) => update("launch_date", value)}
               />
             </Field>
-            <Field name="creator_wallet" label="Creator wallet" hint="The wallet that should own or receive the collection." error={errors.creator_wallet}>
+            <Field name="creator_wallet" label="Creator wallet" hint="If approved, you sign in with this wallet to complete your collection." error={errors.creator_wallet}>
               <input
                 value={form.creator_wallet}
                 onChange={(event) => update("creator_wallet", event.target.value)}
@@ -473,13 +473,13 @@ export function LaunchpadRequestForm({
               },
               {
                 icon: "handshake",
-                title: "We align on the launch",
-                text: "Supply, mint price, schedule and artwork are confirmed together.",
+                title: "You complete the details",
+                text: "Sign in with your creator wallet to add the artwork, mint phases and go-live time.",
               },
               {
                 icon: "rocket_launch",
                 title: "We deploy and launch",
-                text: "We deploy the ERC-721 contract and publish your mint page on GIWA.",
+                text: "We check it, deploy the ERC-721 contract and publish your page. Minting opens at the time you picked.",
               },
             ].map((step, index) => (
               <li key={step.icon} className="flex gap-3">
@@ -525,16 +525,16 @@ export function LaunchpadRequestForm({
 
         <div className="rounded-2xl border border-iris/20 bg-iris/5 p-6">
           <p className="text-xs font-bold text-text-primary">
-            Already have a launch scheduled?
+            Did we give your wallet access?
           </p>
           <p className="mt-1 text-[11px] text-muted-blue">
-            Head to the launchpad to mint the current collection.
+            Sign in with it to complete your collection.
           </p>
           <Link
-            href="/launchpad"
+            href="/create/collection"
             className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-iris hover:underline"
           >
-            Go to launchpad
+            Complete your collection
             <span className="material-symbols-outlined text-sm">
               arrow_forward
             </span>

@@ -24,11 +24,17 @@ async function main() {
   console.log("bidder", bidder.address);
 
   // Multicall3: copy the deployed bytecode from GIWA Sepolia.
-  const code = await fetch("https://sepolia-rpc.giwa.io", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [MULTICALL3, "latest"] }),
-  }).then((r) => r.json()).then((j) => j.result as string);
+  // It is the same on every chain, so another one will do while GIWA's RPC is down.
+  let code: string | undefined;
+  for (const rpc of ["https://sepolia-rpc.giwa.io", "https://ethereum-rpc.publicnode.com"]) {
+    code = await fetch(rpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [MULTICALL3, "latest"] }),
+    }).then((r) => r.json()).then((j) => j.result as string | undefined).catch(() => undefined);
+    if (code) break;
+  }
+  if (!code) throw new Error("Could not fetch the Multicall3 bytecode.");
   await network.provider.send("hardhat_setCode", [MULTICALL3, code]);
 
   const Token = await ethers.getContractFactory("MockToken");

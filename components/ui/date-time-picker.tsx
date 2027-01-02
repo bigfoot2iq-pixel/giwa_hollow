@@ -25,6 +25,8 @@ interface DateTimePickerProps {
   onChange: (value: string) => void;
   className?: string;
   placeholder?: string;
+  /** Earliest time that can be picked. Without it, any time from today on. */
+  min?: Date;
 }
 
 const FMT = "yyyy-MM-dd'T'HH:mm";
@@ -37,6 +39,7 @@ export function DateTimePicker({
   onChange,
   className,
   placeholder = "Select date & time",
+  min,
 }: DateTimePickerProps) {
   const parsed = value ? new Date(value) : null;
   const sel = parsed && !isNaN(parsed.getTime()) ? parsed : null;
@@ -49,7 +52,7 @@ export function DateTimePicker({
   const panelRef = useRef<HTMLDivElement>(null);
 
   const time = sel ? format(sel, "HH:mm") : "12:00";
-  const today = startOfDay(new Date());
+  const firstDay = startOfDay(min ?? new Date());
 
   // Portals need the DOM — only render them after mount.
   useEffect(() => setMounted(true), []);
@@ -127,8 +130,14 @@ export function DateTimePicker({
   }
 
   function pickDay(day: Date) {
-    if (isBefore(day, today)) return;
-    emit(day, time);
+    if (isBefore(day, firstDay)) return;
+    if (min && format(day, "yyyy-MM-dd") + "T" + time < format(min, FMT)) onChange(format(min, FMT));
+    else emit(day, time);
+  }
+
+  // After typing, not during it: a half-typed hour can be too early.
+  function keepAfterMin() {
+    if (min && sel && isBefore(sel, min)) onChange(format(min, FMT));
   }
 
   const panel = (
@@ -168,7 +177,7 @@ export function DateTimePicker({
       {/* Day grid */}
       <div className="grid grid-cols-7 gap-1">
         {days.map((day) => {
-          const disabled = isBefore(day, today);
+          const disabled = isBefore(day, firstDay);
           const isSel = sel && isSameDay(day, sel);
           const isToday = isSameDay(day, new Date());
           const outside = !isSameMonth(day, view);
@@ -201,7 +210,9 @@ export function DateTimePicker({
         <input
           type="time"
           value={time}
-          onChange={(e) => emit(sel ?? new Date(), e.target.value)}
+          min={min && sel && isSameDay(sel, min) ? format(min, "HH:mm") : undefined}
+          onChange={(e) => emit(sel ?? min ?? new Date(), e.target.value)}
+          onBlur={keepAfterMin}
           className="flex-1 rounded border border-ink/10 bg-paper px-3 py-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-iris"
         />
         <button

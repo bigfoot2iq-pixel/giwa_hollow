@@ -4,9 +4,11 @@ import { concat, keccak256, type Address, type Hex } from "viem";
 import { createDbClient } from "../db/client.ts";
 import { testDatabase } from "../db/testing.ts";
 import { allowlistLeaf, buildAllowlist, decodeProof, encodeProof, parseWalletList } from "./allowlist.ts";
-import { dropTab, metadataBaseUri, normalizeArt } from "./drops.ts";
-import { createDropSchema, updateDropSchema } from "./drops-schema.ts";
-import { buildSchedule, dropState, toDropPhases, type PhaseForm, type ScheduleForm } from "./schedule.ts";
+import { defaultDropTab, dropListing, dropPictures, dropTab, metadataBaseUri, normalizeArt } from "./drops.ts";
+import { createDropSchema, submissionFormSchema, updateDropSchema } from "./drops-schema.ts";
+import { DEFAULT_FEE, feeBps, feeOf } from "./fee.ts";
+import { buildSchedule, dropState, moveStart, toDropPhases, type PhaseForm, type ScheduleForm } from "./schedule.ts";
+import { earliestStart, formFromRequest, liveTime, liveTimeError, openSchedule, storeSchedule, unseenUpdates } from "./submissions.ts";
 
 const wallet = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 const CID = "bafkreigiitxozyr6evd33j7g757u3cl56qtykckoi5c3bfvclhhfdjy5li";
@@ -82,14 +84,20 @@ test("schedule: phases can be left out, and mistakes are explained", () => {
   assert.match(problem(form({ 0: phase({ endsAt: "2026-06-02T12:00", wallets: "0x12" }) })), /not a wallet address/);
   assert.match(problem(form({ 0: phase({ endsAt: "2026-06-02T12:00", wallets: wallet(1), limit: "0" }) })), /how many NFTs/);
   assert.match(problem(form({ 2: phase({ endsAt: "2026-06-03T14:00", price: "-1" }) })), /valid Public price/);
-  const off = phase({ enabled: false });
-  assert.match(problem(form({ 0: off, 1: off, 2: off })), /at least one phase/);
   assert.match(problem({ ...form(), startsAt: "" }), /first phase starts/);
+});
+
+test("schedule: every phase can be left out until later", () => {
+  const off = phase({ enabled: false });
+  const empty = built({ startsAt: "", phases: { 0: off, 1: off, 2: off } });
+  assert.deepEqual(empty, { startTime: 0n, phases: [], allowlists: [] });
+  assert.equal(dropState({ ...empty, maxSupply: 10n, totalMinted: 0n }, NOW).status, "unscheduled");
+  assert.equal(dropState({ ...empty, maxSupply: 10n, totalMinted: 10n }, NOW).status, "soldout");
 });
 
 const DROP = {
   slug: "Soft-Cats", name: "Soft Cats", symbol: "CATS", description: "Cats.", image_url: `https://ipfs.io/ipfs/${CID}/1.png`,
-  banner_url: "", website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
+  banner_url: "", gallery_1_url: "", gallery_2_url: `https://ipfs.io/ipfs/${CID}/2.png`, gallery_3_url: null, gallery_4_url: null, website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
 };
 
 test("collections: input is normalised and unsafe links are refused", () => {
@@ -107,11 +115,42 @@ test("collections: input is normalised and unsafe links are refused", () => {
   assert.equal(metadataBaseUri("https://example.com/meta/"), null);
 });
 
-test("collections: the admin picks upcoming or open, and the supply decides sold out", () => {
+test("collections: description and cover art are optional, bad links are still refused", () => {
+  const blank = createDropSchema.parse({ ...DROP, symbol: "", description: "", image_url: "" });
+  assert.equal(blank.symbol, "");
+  assert.equal(blank.description, "");
+  assert.equal(blank.image_url, "");
+  const empty = createDropSchema.parse({ ...DROP, description: null, image_url: null });
+  assert.equal(empty.description, "");
+  assert.equal(empty.image_url, "");
+  assert.equal(createDropSchema.safeParse({ ...DROP, image_url: "not a link" }).success, false);
+  const https = createDropSchema.parse({ ...DROP, image_url: "https://example.com/cover.png" });
+  assert.equal(https.image_url, "https://example.com/cover.png");
+  assert.equal(createDropSchema.safeParse({ ...DROP, description: "x".repeat(2001) }).success, false);
+});
+
+test("collections: the artwork frame shows the admin's pictures, or the cover without any", () => {
+  const drop = createDropSchema.parse(DROP);
+  assert.deepEqual(dropPictures(drop), [`ipfs://${CID}/2.png`]);
+  assert.deepEqual(dropPictures({ ...drop, gallery_2_url: null }), [drop.image_url]);
+  assert.equal(createDropSchema.safeParse({ ...DROP, gallery_1_url: "javascript:alert(1)" }).success, false);
+  // An edit to something else leaves the pictures alone.
+  assert.deepEqual(updateDropSchema.parse({ name: "Cats" }), { name: "Cats" });
+});
+
+test("collections: the admin picks upcoming or open, and the contract decides sold out and ended", () => {
   assert.equal(updateDropSchema.safeParse({ status: "soldout" }).success, false);
   assert.equal(dropTab("upcoming"), "upcoming");
-  assert.equal(dropTab("open", { totalMinted: 9n, maxSupply: 10n }), "open");
-  assert.equal(dropTab("upcoming", { totalMinted: 10n, maxSupply: 10n }), "soldout");
+  assert.equal(dropTab("open", "live"), "open");
+  assert.equal(dropTab("upcoming", "soldout"), "soldout");
+  assert.equal(dropTab("open", "ended"), "ended");
+  assert.equal(dropTab("upcoming", "ended"), "upcoming");
+});
+
+test("collections: the launchpad starts on Open only when something is open", () => {
+  assert.equal(defaultDropTab(["upcoming", "ended", "open"]), "open");
+  assert.equal(defaultDropTab(["soldout", "ended"]), "upcoming");
+  assert.equal(defaultDropTab([]), "upcoming");
 });
 
 test("collections: stored in D1 with a unique page link; allowlist uploads can repeat", async () => {
@@ -133,4 +172,115 @@ test("collections: stored in D1 with a unique page link; allowlist uploads can r
   assert.equal((await upload()).error, null);
   const saved = await db.from("launchpad_allowlist").select("wallet").eq("root", root).order("wallet");
   assert.deepEqual(saved.data?.map((entry) => entry.wallet), [wallet(1), wallet(2)]);
+});
+
+test("submissions: minting cannot start before the 12 hour review is over", () => {
+  const at = (startsAt: number | null) => ({ ...storeSchedule(form()), startsAt });
+  const limit = NOW + 12 * 3600;
+  assert.match(liveTimeError(at(limit - 1), NOW) ?? "", /12 hours/);
+  assert.equal(liveTimeError(at(limit), NOW), null);
+  assert.match(liveTimeError(at(null), NOW) ?? "", /Pick when/);
+  assert.ok(earliestStart(NOW + 1) >= limit + 1);
+  assert.equal(liveTimeError(at(earliestStart(NOW + 1)), NOW + 1), null);
+
+  // No phases means no date: nothing to check, and the collection stays Upcoming.
+  const off = phase({ enabled: false });
+  const none = storeSchedule({ startsAt: "2026-06-01T01:00", phases: { 0: off, 1: off, 2: off } });
+  assert.equal(liveTimeError(none, NOW), null);
+  assert.equal(liveTime(none), null);
+});
+
+test("submissions: the schedule survives storing, and an enabled auto_open follows it", () => {
+  assert.deepEqual(openSchedule(storeSchedule(form()), form()), form());
+
+  const info = { ...built(form()), maxSupply: 10n, totalMinted: 0n };
+  const start = Number(info.startTime);
+  const listing = (auto_open: boolean, now: number) => dropListing({ status: "upcoming", auto_open }, dropState(info, now));
+  assert.equal(listing(true, start - 1), "upcoming");
+  assert.equal(listing(true, start), "open");
+  assert.equal(listing(false, start), "upcoming");
+  assert.equal(dropListing({ status: "upcoming", auto_open: true }, dropState({ ...info, phases: [] }, start)), "upcoming");
+  assert.equal(dropListing({ status: "upcoming", auto_open: true }, undefined), "upcoming");
+});
+
+test("submissions: access, the form and the collection are linked in D1", async () => {
+  const db = createDbClient(testDatabase().d1);
+  const request = {
+    collection_name: "Soft Cats", symbol: "CATS", description: "Cats living on GIWA.", supply: 100, mint_price: ".5",
+    launch_date: "2026-06-05T00:00:00.000Z", artwork_url: DROP.image_url, website_url: null, x_url: null, discord_url: null,
+  };
+  const prefilled = formFromRequest(request);
+  assert.equal(prefilled.details.slug, "soft-cats");
+  assert.equal(prefilled.schedule.phases[2].price, "0.5");
+  // The request form does not ask for the metadata folder.
+  assert.equal(submissionFormSchema.safeParse(prefilled).success, false);
+  // Creators need the cover art and description an admin may leave out.
+  assert.equal(
+    submissionFormSchema.safeParse({ ...prefilled, details: { ...prefilled.details, description: "" }, art: { folder: `ipfs://${CID}`, suffix: ".json" } }).success,
+    false,
+  );
+  const parsed = submissionFormSchema.parse({ ...prefilled, art: { folder: `ipfs://${CID}`, suffix: ".json" } });
+
+  const table = () => db.from("launchpad_submissions");
+  const invited = await table().insert({ wallet: wallet(1), form: prefilled }).select("*").single();
+  assert.equal(invited.error, null);
+  assert.equal(invited.data.status, "invited");
+  assert.deepEqual(invited.data.form, prefilled);
+  assert.deepEqual(invited.data.upload_roots, []);
+  const claimed = await table().update({ upload_roots: ["0x1"] }).eq("id", invited.data.id).select("upload_roots").single();
+  assert.deepEqual(claimed.data.upload_roots, ["0x1"]);
+
+  const drop = await db.from("launchpad_collections").insert({ ...createDropSchema.parse(DROP), auto_open: true }).select("*").single();
+  assert.equal(drop.data.auto_open, true);
+  const sent = await table()
+    .update({ form: parsed, status: "submitted", collection_id: drop.data.id })
+    .eq("id", invited.data.id).in("status", ["invited", "changes"]).select("*").single();
+  assert.deepEqual(sent.data.form, parsed);
+
+  // Deleting the draft frees the submission to be reviewed again.
+  await db.from("launchpad_collections").delete().eq("id", drop.data.id);
+  const freed = await table().select("status, collection_id").eq("id", invited.data.id).single();
+  assert.deepEqual(freed.data, { status: "submitted", collection_id: null });
+});
+
+test("submissions: the creator is told about each change once, and again when it is sent back again", async () => {
+  const db = createDbClient(testDatabase().d1);
+  const table = () => db.from("launchpad_submissions");
+  const { data } = await table().insert({ wallet: wallet(1) }).select("*").single();
+  const updates = async () => unseenUpdates((await table().select("status, seen_status").eq("wallet", wallet(1))).data ?? []);
+  const set = (patch: object) => table().update(patch).eq("id", data.id);
+
+  assert.deepEqual(await updates(), ["invited"]);
+  await set({ status: "submitted", seen_status: "submitted" });
+  assert.deepEqual(await updates(), []);
+  for (let round = 0; round < 2; round++) {
+    await set({ status: "changes" });
+    assert.deepEqual(await updates(), ["changes"]);
+    await set({ seen_status: "changes" });
+    assert.deepEqual(await updates(), []);
+    await set({ status: "submitted", seen_status: "submitted" });
+  }
+  await set({ status: "launched" });
+  assert.deepEqual(await updates(), ["launched"]);
+});
+
+test("platform fee: off is zero, and only 0.01% to 10% is accepted", () => {
+  const on = (percent: string) => feeBps({ on: true, percent });
+  assert.equal(feeBps({ on: false, percent: "99" }), 0);
+  assert.equal(on("2.5"), 250);
+  assert.equal(on("0.07"), 7);
+  assert.equal(on("10"), 1000);
+  for (const bad of ["", "0", "10.01", "50", "-1", "1.234", "abc"]) assert.equal(on(bad), null);
+  assert.equal(feeBps(DEFAULT_FEE), 1000);
+  assert.equal(feeOf(0).on, false);
+  assert.equal(feeBps(feeOf(725)), 725);
+});
+
+test("schedule: a start past the first end takes the phases along", () => {
+  const near = moveStart(form(), "2026-06-02T11:00");
+  assert.deepEqual(near.phases, form().phases);
+  const far = moveStart(form(), "2026-06-05T10:00");
+  assert.equal(far.phases[0].endsAt, "2026-06-05T12:00");
+  assert.equal(far.phases[2].endsAt, "2026-06-06T14:00");
+  built(far);
 });

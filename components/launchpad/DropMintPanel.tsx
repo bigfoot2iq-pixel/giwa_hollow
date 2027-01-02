@@ -11,7 +11,7 @@ import { FormError } from "@/components/marketplace/ui";
 import { giwaSepolia } from "@/lib/contracts/config";
 import { LaunchpadCollectionABI } from "@/lib/contracts/LaunchpadCollectionABI";
 import { ERC20_PAYMENT_ABI } from "@/lib/launchpad/currency";
-import type { LaunchpadDrop } from "@/lib/launchpad/drops";
+import { dropListing, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { countdown, paymentSymbol, priceLabel, type AllowlistEntry } from "@/lib/launchpad/hooks";
 import { PHASE_LABELS, PUBLIC_PHASE, type DropState, type LaunchInfo } from "@/lib/launchpad/schedule";
 import { txUrl, useTxFlow, type RunnableStep } from "@/lib/marketplace/hooks/flow";
@@ -58,17 +58,9 @@ export function DropMintPanel({
   });
   const balance = isNative ? nativeBalance.data?.value : tokenBalance.data;
 
-  if (drop.status === "upcoming" && state.status !== "soldout") {
-    return (
-      <Panel>
-        <p className="font-header text-lg font-extrabold tracking-[-0.03em] text-ink">Upcoming</p>
-        <p className="mt-1.5 text-[12px] leading-5 text-ink-soft">
-          {state.status === "upcoming"
-            ? `Minting is not open yet. The ${PHASE_LABELS[state.phase.kind]} phase is planned to start in ${countdown(state.phase.startsAt - now)}.`
-            : "Minting is not open yet. Check back soon."}
-        </p>
-      </Panel>
-    );
+  // The tag next to the name says Upcoming, and the schedule below when it starts.
+  if (state.status === "unscheduled" || (dropListing(drop, state) === "upcoming" && state.status !== "soldout")) {
+    return null;
   }
 
   if (state.status === "soldout" || state.status === "ended") {

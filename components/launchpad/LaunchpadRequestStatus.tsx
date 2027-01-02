@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
+import Link from "@/components/ui/link";
 import type { LaunchpadRequestStatus as RequestStatus } from "@/lib/db";
 
 const UUID_PATTERN =
@@ -26,7 +27,7 @@ const STATUS_META: Record<
   approved: {
     label: "Approved",
     description:
-      "Approved! We will use the contact details you provided to schedule the launch with you.",
+      "Approved! Sign in with your creator wallet to complete your collection and pick when it goes live.",
     className: "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   },
   rejected: {
@@ -195,6 +196,11 @@ export function LaunchpadRequestStatus({
           <p className="mt-2 text-[12px] leading-6 text-ink-soft">
             {meta.description}
           </p>
+          {result.status === "approved" && (
+            <Link href="/create/collection" className="btn-iris mt-3 h-11 px-5 text-[11px]">
+              Complete your collection
+            </Link>
+          )}
 
           <dl className="mt-4 grid gap-3 text-[11px] text-ink-mute sm:grid-cols-3">
             <div>

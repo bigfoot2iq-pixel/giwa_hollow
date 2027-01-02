@@ -11,6 +11,8 @@ import type {
   LaunchpadRequest,
   LaunchpadRequestStatus,
 } from "@/lib/db";
+import { marketErrorMessage } from "@/lib/marketplace/errors";
+import { useAdminSubmissions } from "./useLaunchpadAdmin";
 import { formatCompactNumber } from "@/lib/utils/format";
 
 const STATUSES: LaunchpadRequestStatus[] = [
@@ -45,6 +47,7 @@ function requestContact(request: LaunchpadRequest): string {
 
 export function LaunchpadRequests() {
   const { getAdminAuth } = useAdminAuth();
+  const submissions = useAdminSubmissions();
   const [requests, setRequests] = useState<LaunchpadRequest[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [loading, setLoading] = useState(true);
@@ -177,6 +180,24 @@ export function LaunchpadRequests() {
     }
   };
 
+  /** Lets the creator fill in the full form, starting from this request. */
+  const giveAccess = async (request: LaunchpadRequest) => {
+    if (!request.creator_wallet) return;
+    setSavingId(request.id);
+    try {
+      await submissions.grant(request.creator_wallet, request.id);
+      setRequests((current) =>
+        current.map((entry) => (entry.id === request.id ? { ...entry, status: "approved" } : entry))
+      );
+      updateDraft(request.id, { status: "approved" });
+      toast.success("Access given. Send the creator the sign-in link.");
+    } catch (grantError) {
+      toast.error(marketErrorMessage(grantError));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   return (
     <div className="ui-container rounded overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/10 px-6 py-4">
@@ -303,6 +324,8 @@ export function LaunchpadRequests() {
                     }
                     onDraft={(patch) => updateDraft(request.id, patch)}
                     onSave={() => saveRequest(request.id)}
+                    hasAccess={submissions.data?.some((entry) => entry.request_id === request.id) ?? false}
+                    onGiveAccess={() => void giveAccess(request)}
                   />
                 );
               })}
@@ -322,6 +345,8 @@ function FragmentRow({
   onToggle,
   onDraft,
   onSave,
+  hasAccess,
+  onGiveAccess,
 }: {
   request: LaunchpadRequest;
   draft: Draft;
@@ -330,6 +355,8 @@ function FragmentRow({
   onToggle: () => void;
   onDraft: (patch: Partial<Draft>) => void;
   onSave: () => void;
+  hasAccess: boolean;
+  onGiveAccess: () => void;
 }) {
   return (
     <>
@@ -487,6 +514,21 @@ function FragmentRow({
               </div>
 
               <div className="space-y-3 rounded-xl border border-ink/10 bg-paper p-4">
+                <div className="border-b border-ink/10 pb-4">
+                  <button
+                    onClick={onGiveAccess}
+                    disabled={saving || hasAccess || !request.creator_wallet}
+                    className="btn-iris h-11 w-full text-[11px]"
+                  >
+                    {hasAccess ? "This request has access" : "Give access"}
+                  </button>
+                  <p className="mt-2 text-[11px] leading-4 text-muted-blue">
+                    {request.creator_wallet
+                      ? "The creator signs in with their wallet and completes the collection, starting from these answers."
+                      : "This request has no wallet. Ask for one and add it under Creator submissions."}
+                  </p>
+                </div>
+
                 <label className="block">
                   <span className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-muted-blue">
                     Status

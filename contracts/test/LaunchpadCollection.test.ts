@@ -22,7 +22,7 @@ function pair(a: string, b: string) {
   return { root: keccak256(x < y ? concat([x, y]) : concat([y, x])), proofA: [y], proofB: [x] };
 }
 
-async function fixture(options: { supply?: number; token?: string } = {}) {
+async function fixture(options: { supply?: number; token?: string; feeBps?: number } = {}) {
   const [owner, og, og2, wl, wl2, anyone] = await ethers.getSigners();
   const ogTree = pair(og.address, og2.address);
   const wlTree = pair(wl.address, wl2.address);
@@ -33,10 +33,11 @@ async function fixture(options: { supply?: number; token?: string } = {}) {
     { kind: PUBLIC, endTime: start + 3 * HOUR, maxPerWallet: 0, price: price("0.03"), merkleRoot: ZERO_ROOT },
   ];
   const Factory = await ethers.getContractFactory("LaunchpadCollection");
-  const deploy = (overrides: { phases?: typeof phases; supply?: number } = {}) =>
+  const deploy = (overrides: { phases?: typeof phases; supply?: number; feeBps?: number; owner?: string; platform?: string } = {}) =>
     Factory.deploy(
-      owner.address, "Test Drop", "TEST", overrides.supply ?? options.supply ?? 100, options.token ?? ETH,
+      overrides.owner ?? owner.address, "Test Drop", "TEST", overrides.supply ?? options.supply ?? 100, options.token ?? ETH,
       "ipfs://cid/", ".json", start, overrides.phases ?? phases,
+      overrides.platform ?? owner.address, overrides.feeBps ?? options.feeBps ?? 0,
     );
   const nft = await deploy();
   return { owner, og, og2, wl, wl2, anyone, ogTree, wlTree, start, phases, nft, deploy, Factory };
@@ -102,7 +103,6 @@ describe("LaunchpadCollection", () => {
     const { nft, phases, start, deploy, Factory } = await fixture();
     const [ogPhase, wlPhase, publicPhase] = phases;
     const bad = [
-      [],
       [...phases, publicPhase],
       [wlPhase, { ...ogPhase, endTime: start + 3 * HOUR }],
       [ogPhase, { ...ogPhase, endTime: start + 2 * HOUR }],
@@ -115,7 +115,6 @@ describe("LaunchpadCollection", () => {
     for (const schedule of bad) {
       await expect(nft.setPhases(start, schedule)).to.be.revertedWithCustomError(nft, "InvalidPhases");
     }
-    await expect(deploy({ phases: [] })).to.be.revertedWithCustomError(Factory, "InvalidPhases");
     await expect(deploy({ supply: 0 })).to.be.revertedWithCustomError(Factory, "InvalidSupply");
   });
 
@@ -134,6 +133,34 @@ describe("LaunchpadCollection", () => {
     expect(info.totalMinted).to.equal(3n);
     // Rescheduling does not reset anyone's count.
     expect((await nft.mintedBy(og.address))[0]).to.equal(2n);
+  });
+
+  it("can be deployed without phases, scheduled later and closed again", async () => {
+    const { deploy, anyone, owner, phases, start } = await fixture();
+    const nft = await deploy({ phases: [] });
+    expect((await nft.launchInfo()).phases.length).to.equal(0);
+    await time.increaseTo(start);
+    await expect(nft.connect(anyone).mint(PUBLIC, 1, [])).to.be.revertedWithCustomError(nft, "MintClosed");
+    await nft.ownerMint(owner.address, 1);
+
+    await nft.setPhases(start, [{ ...phases[2], price: 0n }]);
+    await nft.connect(anyone).mint(PUBLIC, 1, []);
+    await nft.setPhases(0, []);
+    await expect(nft.connect(anyone).mint(PUBLIC, 1, [])).to.be.revertedWithCustomError(nft, "MintClosed");
+  });
+
+  it("lets the owner change the supply, but never up after the first mint", async () => {
+    const { nft, owner, anyone } = await fixture();
+    await expect(nft.connect(anyone).setMaxSupply(5)).to.be.revertedWithCustomError(nft, "OwnableUnauthorizedAccount");
+    await expect(nft.setMaxSupply(0)).to.be.revertedWithCustomError(nft, "InvalidSupply");
+    await expect(nft.setMaxSupply(200)).to.emit(nft, "MaxSupplyUpdated").withArgs(200);
+
+    await nft.ownerMint(owner.address, 3);
+    await expect(nft.setMaxSupply(201)).to.be.revertedWithCustomError(nft, "InvalidSupply");
+    await expect(nft.setMaxSupply(2)).to.be.revertedWithCustomError(nft, "InvalidSupply");
+    await nft.setMaxSupply(3);
+    expect((await nft.launchInfo()).maxSupply).to.equal(3n);
+    await expect(nft.ownerMint(owner.address, 1)).to.be.revertedWithCustomError(nft, "ExceedsSupply");
   });
 
   it("charges an ERC20 and withdraws both kinds of proceeds", async () => {
@@ -155,12 +182,58 @@ describe("LaunchpadCollection", () => {
     await expect(eth.nft.withdraw(eth.owner.address)).to.changeEtherBalance(eth.owner, price("0.03"));
   });
 
+  it("keeps the platform fee apart from the creator's earnings", async () => {
+    const { deploy, owner: platform, og: creator, anyone, start } = await fixture();
+    const nft = await deploy({ owner: creator.address });
+    expect(await nft.platformFee()).to.deep.equal([platform.address, 0n, 0n]);
+    await time.increaseTo(start + 2 * HOUR);
+    const mint = () => nft.connect(anyone).mint(PUBLIC, 1, [], { value: price("0.03") });
+
+    // Off by default, and turning it on leaves earlier mints alone.
+    await mint();
+    await expect(nft.connect(creator).setPlatformFee(0)).to.be.revertedWithCustomError(nft, "NotPlatform");
+    await expect(nft.setPlatformFee(1001)).to.be.revertedWithCustomError(nft, "InvalidFee");
+    await nft.setPlatformFee(500);
+    await mint();
+    expect(await nft.feesOwed()).to.equal(price("0.0015"));
+
+    // Turned off again: what was collected stays the platform's.
+    await nft.setPlatformFee(0);
+    await mint();
+    await expect(nft.connect(creator).withdraw(creator.address)).to.changeEtherBalance(creator, price("0.0885"));
+    await expect(nft.connect(creator).withdraw(creator.address)).to.changeEtherBalance(creator, 0n);
+    await expect(nft.connect(creator).withdrawFees(creator.address)).to.be.revertedWithCustomError(nft, "NotPlatform");
+    await expect(nft.withdrawFees(platform.address)).to.changeEtherBalance(platform, price("0.0015"));
+    expect(await nft.feesOwed()).to.equal(0n);
+
+    await nft.setPlatform(anyone.address);
+    await expect(nft.setPlatformFee(1)).to.be.revertedWithCustomError(nft, "NotPlatform");
+    // The platform does not have to be the wallet that deploys.
+    expect(await (await deploy({ platform: creator.address })).platform()).to.equal(creator.address);
+    await expect(deploy({ platform: ETH })).to.be.revertedWithCustomError(nft, "ZeroAddress");
+    await expect(deploy({ feeBps: 1001 })).to.be.revertedWithCustomError(nft, "InvalidFee");
+  });
+
+  it("takes the platform fee in the ERC20 mints are paid in", async () => {
+    const token = await (await ethers.getContractFactory("MockToken")).deploy();
+    const address = await token.getAddress();
+    const { nft, owner, og, anyone, start } = await fixture({ token: address, feeBps: 1000 });
+    await token.mint(anyone.address, price("0.03"));
+    await token.connect(anyone).approve(await nft.getAddress(), price("0.03"));
+    await time.increaseTo(start + 2 * HOUR);
+    await nft.connect(anyone).mint(PUBLIC, 1, []);
+    // Fees first, then earnings: neither order takes the other's share.
+    await expect(nft.withdrawFees(og.address)).to.changeTokenBalance(token, og, price("0.003"));
+    await expect(nft.withdrawToken(address, owner.address)).to.changeTokenBalance(token, owner, price("0.027"));
+  });
+
   it("builds token URIs from the base and suffix", async () => {
     const { nft, owner, anyone } = await fixture();
     await nft.ownerMint(owner.address, 1);
     expect(await nft.tokenURI(1)).to.equal("ipfs://cid/1.json");
     await nft.setBaseURI("ipfs://other/", "");
     expect(await nft.tokenURI(1)).to.equal("ipfs://other/1");
+    expect(await nft.metadataURI()).to.deep.equal(["ipfs://other/", ""]);
     await expect(nft.tokenURI(2)).to.be.revertedWithCustomError(nft, "URIQueryForNonexistentToken");
     await expect(nft.connect(anyone).ownerMint(anyone.address, 1)).to.be.revertedWithCustomError(nft, "OwnableUnauthorizedAccount");
   });

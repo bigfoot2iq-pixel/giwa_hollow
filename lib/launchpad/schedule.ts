@@ -7,6 +7,7 @@
  *
  * Pure (no `@/` imports) so the node test runner can load it directly.
  */
+import { format } from "date-fns";
 import { parseUnits, zeroHash, type Address, type Hex } from "viem";
 import { MAX_ALLOWLIST_WALLETS, buildAllowlist, parseWalletList, type Allowlist } from "./allowlist.ts";
 
@@ -65,6 +66,8 @@ export function toDropPhases(info: Pick<LaunchInfo, "startTime" | "phases">): Dr
 }
 
 export type DropState =
+  /** No phases yet: the admin can add them after the contract is deployed. */
+  | { status: "unscheduled" }
   | { status: "upcoming"; phase: DropPhase }
   | { status: "live"; phase: DropPhase; next?: DropPhase }
   | { status: "soldout" }
@@ -73,6 +76,7 @@ export type DropState =
 export function dropState(info: Pick<LaunchInfo, "startTime" | "phases" | "maxSupply" | "totalMinted">, now: number): DropState {
   if (info.totalMinted >= info.maxSupply) return { status: "soldout" };
   const phases = toDropPhases(info);
+  if (!phases.length) return { status: "unscheduled" };
   const index = phases.findIndex((phase) => now < phase.endsAt);
   if (index === -1) return { status: "ended" };
   const phase = phases[index];
@@ -101,11 +105,35 @@ export interface BuiltSchedule {
   allowlists: Allowlist[];
 }
 
-const unixSeconds = (local: string): number => Math.floor(new Date(local).getTime() / 1000);
+/** Between unix seconds and the `datetime-local` values of the form. */
+export const unixSeconds = (local: string): number => Math.floor(new Date(local).getTime() / 1000);
+export const toLocal = (unix: number): string => format(new Date(unix * 1000), "yyyy-MM-dd'T'HH:mm");
 const MAX_UINT32 = 2 ** 32 - 1;
 
-/** Contract arguments for the form, or the first problem in plain words. */
+/**
+ * Move the start. When it passes the first phase's end, every end moves along by
+ * the same amount, so the phases keep their lengths instead of ending too early.
+ */
+export function moveStart(form: ScheduleForm, startsAt: string): ScheduleForm {
+  const first = PHASE_KINDS.find((kind) => form.phases[kind].enabled);
+  const shift = unixSeconds(startsAt) - unixSeconds(form.startsAt);
+  if (first === undefined || !(shift > 0) || !(unixSeconds(form.phases[first].endsAt) <= unixSeconds(startsAt))) {
+    return { ...form, startsAt };
+  }
+  const move = (phase: PhaseForm): PhaseForm => {
+    const endsAt = unixSeconds(phase.endsAt);
+    return Number.isFinite(endsAt) ? { ...phase, endsAt: toLocal(endsAt + shift) } : phase;
+  };
+  return { startsAt, phases: { 0: move(form.phases[0]), 1: move(form.phases[1]), 2: move(form.phases[2]) } };
+}
+
+/**
+ * Contract arguments for the form, or the first problem in plain words. With
+ * every phase off the schedule is empty, which leaves the mint closed.
+ */
 export function buildSchedule(form: ScheduleForm, decimals: number, now: number): BuiltSchedule | { error: string } {
+  if (!PHASE_KINDS.some((kind) => form.phases[kind].enabled)) return { startTime: 0n, phases: [], allowlists: [] };
+
   const startTime = unixSeconds(form.startsAt);
   if (!Number.isFinite(startTime)) return { error: "Pick when the first phase starts." };
 
@@ -153,7 +181,6 @@ export function buildSchedule(form: ScheduleForm, decimals: number, now: number)
     opensAt = endTime;
   }
 
-  if (!phases.length) return { error: "Turn on at least one phase." };
   if (opensAt <= now) return { error: "The last phase has already ended. Pick a later end time." };
   return { startTime: BigInt(startTime), phases, allowlists };
 }

@@ -14,7 +14,7 @@ export function Header() {
     if (pathname === "/") return "Profile Overview";
     if (pathname.startsWith("/trade")) return "Trade ARIWA";
     if (pathname.startsWith("/faucet")) return "Faucet";
-    if (pathname === "/create") return "Launch your collection";
+    if (pathname.startsWith("/create")) return "Launch your collection";
     if (pathname === "/launchpad/request") return "Launch your collection";
     if (pathname.startsWith("/launchpad")) return "Launchpad";
     if (pathname.startsWith("/leaderboard")) return "Leaderboard";

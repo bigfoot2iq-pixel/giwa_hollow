@@ -6,9 +6,9 @@ import Link from "@/components/ui/link";
 import { EmptyState, NftImage, Skeleton } from "@/components/marketplace/ui";
 import { AriwaNFTABI, LAUNCHPAD_NFT_ADDRESS, giwaSepolia } from "@/lib/contracts";
 import { LaunchpadCollectionABI } from "@/lib/contracts/LaunchpadCollectionABI";
-import { dropTab, type DropTab, type LaunchpadDrop } from "@/lib/launchpad/drops";
+import { defaultDropTab, dropListing, dropTab, type DropTab, type LaunchpadDrop } from "@/lib/launchpad/drops";
 import { countdown, priceLabel, useDrops, useNow } from "@/lib/launchpad/hooks";
-import { PHASE_LABELS, dropState, type LaunchInfo } from "@/lib/launchpad/schedule";
+import { PHASE_LABELS, dropState, type DropState, type LaunchInfo } from "@/lib/launchpad/schedule";
 import { resolveMediaUrl } from "@/lib/marketplace/metadata";
 import { cn } from "@/lib/utils/cn";
 import { DropStatusPill } from "./DropStatusPill";
@@ -17,9 +17,10 @@ import { LaunchpadCta } from "./LaunchpadCta";
 import type { DropStatus } from "./launchpad-format";
 
 const TABS: { id: DropTab; label: string; empty: string }[] = [
-  { id: "upcoming", label: "Upcoming", empty: "No upcoming collections" },
   { id: "open", label: "Open", empty: "No collections are open right now" },
+  { id: "upcoming", label: "Upcoming", empty: "No upcoming collections" },
   { id: "soldout", label: "Sold out", empty: "Nothing has sold out yet" },
+  { id: "ended", label: "Ended", empty: "No collections have ended yet" },
 ];
 
 /** Cards in the first row on a wide screen: their art loads ahead of the rest. */
@@ -27,10 +28,10 @@ const FIRST_ROW = 3;
 
 /** /launchpad: every collection by status, each linking to its own mint page. */
 export function LaunchpadIndex() {
-  const [tab, setTab] = useState<DropTab>("upcoming");
+  const [picked, setPicked] = useState<DropTab>();
   const drops = useDrops();
   const list = drops.data ?? [];
-  // Read together, because the supply decides which tab a collection is in.
+  // Read together, because the supply and schedule decide which tab a collection is in.
   const infos = useReadContracts({
     contracts: list.map(
       (drop) =>
@@ -39,16 +40,19 @@ export function LaunchpadIndex() {
     query: { enabled: list.length > 0 },
   });
   const ariwa = useAriwaDrop();
+  const now = useNow();
   const loading = drops.isLoading || infos.isLoading || ariwa.isLoading;
 
   const cards: { tab: DropTab; card: (eager: boolean) => ReactNode }[] = list.map((drop, index) => {
     const info = infos.data?.[index]?.result as LaunchInfo | undefined;
+    const state = info && dropState(info, now);
     return {
-      tab: dropTab(drop.status, info),
-      card: (eager) => <DropCard key={drop.id} drop={drop} info={info} failed={!info && !infos.isLoading} eager={eager} />,
+      tab: dropTab(dropListing(drop, state), state?.status),
+      card: (eager) => <DropCard key={drop.id} drop={drop} info={info} state={state} now={now} failed={!info && !infos.isLoading} eager={eager} />,
     };
   });
   cards.push({ tab: ariwa.tab, card: (eager) => <AriwaCard key="ariwa" {...ariwa} eager={eager} /> });
+  const tab = picked ?? (loading ? "open" : defaultDropTab(cards.map((entry) => entry.tab)));
   const shown = cards.filter((entry) => entry.tab === tab);
 
   return (
@@ -69,7 +73,7 @@ export function LaunchpadIndex() {
               id={`launchpad-tab-${id}`}
               aria-selected={tab === id}
               aria-controls="launchpad-panel"
-              onClick={() => setTab(id)}
+              onClick={() => setPicked(id)}
               className={cn(
                 "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold transition",
                 tab === id ? "bg-ink text-cream" : "text-ink-mute hover:text-ink",
@@ -106,14 +110,22 @@ export function LaunchpadIndex() {
   );
 }
 
-function DropCard({ drop, info, failed, eager }: { drop: LaunchpadDrop; info: LaunchInfo | undefined; failed: boolean; eager: boolean }) {
-  const now = useNow();
-  const state = info && dropState(info, now);
+function DropCard({
+  drop, info, state, now, failed, eager,
+}: {
+  drop: LaunchpadDrop;
+  info: LaunchInfo | undefined;
+  state: DropState | undefined;
+  now: number;
+  failed: boolean;
+  eager: boolean;
+}) {
+  const listing = dropListing(drop, state);
 
   let line: string | undefined;
   if (info && state?.status === "upcoming") {
     line = `${PHASE_LABELS[state.phase.kind]} starts in ${countdown(state.phase.startsAt - now)}`;
-  } else if (info && state?.status === "live" && drop.status !== "upcoming") {
+  } else if (info && state?.status === "live" && listing === "open") {
     line = `${priceLabel(state.phase.price, info.paymentToken)} · ends in ${countdown(state.phase.endsAt - now)}`;
   }
 
@@ -123,7 +135,7 @@ function DropCard({ drop, info, failed, eager }: { drop: LaunchpadDrop; info: La
       name={drop.name}
       description={drop.description}
       image={resolveMediaUrl(drop.image_url)}
-      status={dropStatus(state, failed, drop.status)}
+      status={dropStatus(state, failed, listing)}
       line={line}
       eager={eager}
     >
@@ -142,7 +154,8 @@ function useAriwaDrop() {
   });
   const [minted, supply, open] = [data?.[0].result, data?.[1].result, data?.[2].result];
   const counts = minted !== undefined && supply !== undefined ? { totalMinted: minted, maxSupply: supply } : undefined;
-  return { isLoading, counts, open, tab: dropTab(open ? "open" : "upcoming", counts) };
+  const soldOut = counts && counts.totalMinted >= counts.maxSupply;
+  return { isLoading, counts, open, tab: dropTab(open ? "open" : "upcoming", soldOut ? "soldout" : undefined) };
 }
 
 function AriwaCard({ counts, open, tab, eager }: ReturnType<typeof useAriwaDrop> & { eager: boolean }) {

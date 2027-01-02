@@ -39,6 +39,8 @@ const MARKET_ERRORS: Record<string, string> = {
   NotAllowlisted: "This wallet is not on the list for this phase.",
   ExceedsWalletCap: "That is more than this wallet can mint in this phase.",
   ExceedsSupply: "There are not that many NFTs left.",
+  InvalidSupply: "The supply cannot go below what is minted, or up once minting has started.",
+  NotPlatform: "Only the platform wallet of this collection can do that.",
   InvalidPhases: "The contract rejected this phase schedule.",
 };
 

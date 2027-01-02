@@ -16,6 +16,8 @@ export function dropStatus(state: DropState | undefined, failed: boolean, listin
   switch (state.status) {
     case "live":
       return { label: `${PHASE_LABELS[state.phase.kind]} live`, tone: "live", detail: "" };
+    case "unscheduled":
+      return { label: "Upcoming", tone: "setup", detail: "" };
     case "upcoming":
       return { label: "Starts soon", tone: "setup", detail: "" };
     case "soldout":

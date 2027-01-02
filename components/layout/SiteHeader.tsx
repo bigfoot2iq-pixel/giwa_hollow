@@ -11,7 +11,9 @@ import { useAccount } from "wagmi";
 import { useAdminStatus, useTokenBalance, formatCompactBalance } from "@/lib/hooks";
 import { prefetchMarketplace } from "@/lib/marketplace/prefetch";
 import { cn } from "@/lib/utils/cn";
+import { CountBadge } from "@/components/ui/count-badge";
 import { NewTag } from "@/components/ui/new-tag";
+import { useCreatorUpdates } from "@/lib/launchpad/creator-updates";
 import { XAccountLink } from "./XAccountLink";
 import { TelegramIconLink } from "./TelegramLink";
 import { ThemeMenu } from "./ThemeMenu";
@@ -34,6 +36,9 @@ export function SiteHeader() {
   const { address } = useAccount();
   const { data: balance } = useTokenBalance(address);
   const { isAdmin } = useAdminStatus(address);
+  const updates = useCreatorUpdates().length;
+  // With news about their collection, Create leads creators straight to it.
+  const linkOf = (href: string) => (href === "/create" && updates ? "/create/collection" : href);
   // Start the marketplace's chain reads on intent (hover/focus/touch), so the
   // table is warm by the time the click lands.
   const warmMarketplace = () => prefetchMarketplace(queryClient);
@@ -53,7 +58,7 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-ink/[0.08] bg-cream/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-[76px] w-full max-w-[1320px] items-center justify-between gap-3 px-5 sm:px-8">
+      <div className="mx-auto flex h-[76px] w-full max-w-[1320px] items-center 2xl:max-w-[1536px] justify-between gap-3 px-5 sm:px-8">
         <Link href="/home" className="group flex items-center gap-3" aria-label="ARIWA home">
           <span className="relative inline-flex size-10 shrink-0 overflow-hidden rounded-full border border-ink/10 bg-butter shadow-[0_8px_20px_-12px_rgba(39,33,50,0.6)] transition-transform duration-300 group-hover:-rotate-3">
             <Image
@@ -75,19 +80,19 @@ export function SiteHeader() {
 
         <nav
           aria-label="Main"
-          className="hidden items-center gap-0.5 rounded-full border border-ink/[0.08] bg-paper/55 p-1 backdrop-blur-md lg:flex"
+          className="hidden items-center gap-0.5 rounded-full border border-ink/[0.08] bg-paper/55 p-1 backdrop-blur-md min-[1100px]:flex"
         >
           {navItems.map((item) => {
             const active = isActive(item.href);
             return (
               <Link
                 key={item.href}
-                href={item.href}
+                href={linkOf(item.href)}
                 aria-current={active ? "page" : undefined}
                 onMouseEnter={item.href === "/marketplace" ? warmMarketplace : undefined}
                 onFocus={item.href === "/marketplace" ? warmMarketplace : undefined}
                 className={cn(
-                  "rounded-full px-1.5 py-2 text-[10.5px] font-medium transition-colors xl:px-3 xl:text-[12.5px]",
+                  "relative rounded-full px-1.5 py-2 text-[10.5px] font-medium transition-colors xl:px-2 xl:text-[12.5px] 2xl:px-2.5",
                   active
                     ? "bg-ink text-cream shadow-[0_6px_14px_-8px_rgba(39,33,50,0.7)]"
                     : "text-ink-soft hover:bg-ink/[0.05] hover:text-ink",
@@ -99,6 +104,7 @@ export function SiteHeader() {
                     <NewTag className="px-1.5 py-[2px] text-[7px] tracking-[0.1em]" />
                   )}
                 </span>
+                {item.href === "/create" && <CountBadge count={updates} className="absolute -right-1 -top-1" />}
               </Link>
             );
           })}
@@ -110,7 +116,7 @@ export function SiteHeader() {
               href="/profile"
               aria-label="View your profile"
               title="View your profile"
-              className="hidden items-center gap-1.5 rounded-full border border-iris/15 bg-iris/[0.06] px-3 py-1.5 font-mono text-[10px] tracking-[0.04em] text-iris-deep transition hover:border-iris/30 hover:bg-iris/[0.1] xl:inline-flex"
+              className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-iris/15 bg-iris/[0.06] px-3 py-1.5 font-mono text-[10px] tracking-[0.04em] text-iris-deep transition hover:border-iris/30 hover:bg-iris/[0.1] 2xl:inline-flex"
             >
               <span className="iris-dot size-1.5" />
               {formatCompactBalance(balance)} ARIWA
@@ -132,16 +138,17 @@ export function SiteHeader() {
             onClick={() => setOpenPath(open ? null : pathname)}
             aria-expanded={open}
             aria-label={open ? "Close menu" : "Open menu"}
-            className="inline-flex size-10 items-center justify-center rounded-full border border-ink/10 bg-paper/60 text-ink transition hover:bg-paper lg:hidden"
+            className="relative inline-flex size-10 items-center justify-center rounded-full border border-ink/10 bg-paper/60 text-ink transition hover:bg-paper min-[1100px]:hidden"
           >
             {open ? <X className="size-4.5" /> : <Menu className="size-4.5" />}
+            {!open && <CountBadge count={updates} className="absolute -right-1 -top-1" />}
           </button>
         </div>
       </div>
 
       <div
         className={cn(
-          "overflow-hidden border-t border-ink/[0.06] bg-cream/95 backdrop-blur-xl transition-[max-height,opacity] duration-300 lg:hidden",
+          "overflow-hidden border-t border-ink/[0.06] bg-cream/95 backdrop-blur-xl transition-[max-height,opacity] duration-300 min-[1100px]:hidden",
           open ? "max-h-[38rem] opacity-100" : "max-h-0 opacity-0",
         )}
       >
@@ -152,7 +159,7 @@ export function SiteHeader() {
               return (
                 <Link
                   key={item.href}
-                  href={item.href}
+                  href={linkOf(item.href)}
                   onClick={() => setOpenPath(null)}
                   onMouseEnter={item.href === "/marketplace" ? warmMarketplace : undefined}
                   onFocus={item.href === "/marketplace" ? warmMarketplace : undefined}
@@ -169,6 +176,7 @@ export function SiteHeader() {
                     {item.isNew && (
                       <NewTag className="px-1.5 py-[2px] text-[7.5px] tracking-[0.1em]" />
                     )}
+                    {item.href === "/create" && <CountBadge count={updates} />}
                   </span>
                 </Link>
               );
@@ -242,7 +250,7 @@ function WalletButton({ compact = false }: { compact?: boolean }) {
                   <button
                     type="button"
                     onClick={openChainModal}
-                    className="hidden h-10 items-center gap-1.5 rounded-full border border-ink/10 bg-paper/60 px-3 text-[11px] font-medium text-ink-soft transition hover:border-ink/20 hover:text-ink xl:inline-flex"
+                    className="hidden h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink/10 bg-paper/60 px-3 text-[11px] font-medium text-ink-soft transition hover:border-ink/20 hover:text-ink 2xl:inline-flex"
                   >
                     <span className="size-1.5 rounded-full bg-success" />
                     {chain.name}
@@ -255,7 +263,7 @@ function WalletButton({ compact = false }: { compact?: boolean }) {
                     <span className="flex size-7 items-center justify-center rounded-full bg-[linear-gradient(140deg,#b9acf5,#6c55e0)] text-[10px] font-bold text-white">
                       {account.displayName.slice(0, 2)}
                     </span>
-                    <span className="font-mono text-[11px]">{account.displayName}</span>
+                    <span className="whitespace-nowrap font-mono text-[11px]">{account.displayName}</span>
                     <ChevronDown className="size-3 text-ink-mute" />
                   </button>
                 </div>
