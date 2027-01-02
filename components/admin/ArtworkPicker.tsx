@@ -28,10 +28,10 @@ export function ArtworkPicker({
       <legend className="sr-only">Artwork</legend>
       <p className="text-[13px] font-semibold text-ink">Artwork</p>
       <p className="mt-1 text-[11.5px] leading-5 text-ink-mute">
-        Up to 3 pictures shown large next to the mint panel. Upload them, or enter the number of an NFT to use its picture.
+        Up to {GALLERY_KEYS.length} pictures shown large next to the mint panel. Upload them, or enter the number of an NFT to use its picture.
         Square pictures fit best. Without any, the cover art is shown. Save the details to publish them.
       </p>
-      <div className="mt-4 grid gap-5 sm:grid-cols-3">
+      <div className="mt-4 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
         {GALLERY_KEYS.map((key, index) => (
           <Slot key={key} label={`Artwork ${index + 1}`} url={value[key]} onChange={(url) => onChange(key, url)} {...sources} />
         ))}

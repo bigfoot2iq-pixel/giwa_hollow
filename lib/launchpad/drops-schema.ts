@@ -53,6 +53,7 @@ const fields = z.object({
   gallery_1_url: optionalUrl("Artwork 1", normalizeArt),
   gallery_2_url: optionalUrl("Artwork 2", normalizeArt),
   gallery_3_url: optionalUrl("Artwork 3", normalizeArt),
+  gallery_4_url: optionalUrl("Artwork 4", normalizeArt),
   website_url: optionalUrl("Website", normalizeHttpUrl),
   x_url: optionalUrl("X", normalizeHttpUrl),
   discord_url: optionalUrl("Discord", normalizeHttpUrl),

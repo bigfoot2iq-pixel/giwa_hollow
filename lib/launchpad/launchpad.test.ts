@@ -89,7 +89,7 @@ test("schedule: phases can be left out, and mistakes are explained", () => {
 
 const DROP = {
   slug: "Soft-Cats", name: "Soft Cats", symbol: "CATS", description: "Cats.", image_url: `https://ipfs.io/ipfs/${CID}/1.png`,
-  banner_url: "", gallery_1_url: "", gallery_2_url: `https://ipfs.io/ipfs/${CID}/2.png`, gallery_3_url: null, website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
+  banner_url: "", gallery_1_url: "", gallery_2_url: `https://ipfs.io/ipfs/${CID}/2.png`, gallery_3_url: null, gallery_4_url: null, website_url: "softcats.xyz", x_url: null, discord_url: null, telegram_url: null,
 };
 
 test("collections: input is normalised and unsafe links are refused", () => {

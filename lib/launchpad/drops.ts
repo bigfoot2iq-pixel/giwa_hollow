@@ -33,6 +33,7 @@ export interface LaunchpadDrop {
   gallery_1_url: string | null;
   gallery_2_url: string | null;
   gallery_3_url: string | null;
+  gallery_4_url: string | null;
   website_url: string | null;
   x_url: string | null;
   discord_url: string | null;
@@ -55,7 +56,7 @@ export function normalizeArt(value: string): string | null {
 
 /** For one uploaded artwork picture. */
 export const MAX_ARTWORK_BYTES = 8 * 1024 * 1024;
-export const GALLERY_KEYS = ["gallery_1_url", "gallery_2_url", "gallery_3_url"] as const;
+export const GALLERY_KEYS = ["gallery_1_url", "gallery_2_url", "gallery_3_url", "gallery_4_url"] as const;
 
 /** The pictures for the artwork frame: the admin's own, or the cover when there are none. */
 export function dropPictures(drop: Pick<LaunchpadDrop, "image_url" | (typeof GALLERY_KEYS)[number]>): string[] {
